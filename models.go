@@ -3,7 +3,10 @@
 
 package beepy
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"net/http"
+)
 
 // The lists below are open: the API may send a value that has no constant here, and it is kept as it is.
 
@@ -59,6 +62,28 @@ const (
 	RunStatusFailed    RunStatus = "failed"
 	RunStatusCancelled RunStatus = "cancelled"
 	RunStatusStale     RunStatus = "stale"
+)
+
+// RunResult is how a run ended.
+type RunResult string
+
+// The results of a run.
+const (
+	RunResultSucceeded RunResult = "succeeded"
+	RunResultFailed    RunResult = "failed"
+	RunResultCancelled RunResult = "cancelled"
+)
+
+// WaitEnd says how a wait for an answer ended: the status of the ask, or [WaitEndOpen] when the time limit of the wait
+// passed first.
+type WaitEnd string
+
+// The ends of a wait.
+const (
+	WaitEndAnswered  WaitEnd = "answered"
+	WaitEndExpired   WaitEnd = "expired"
+	WaitEndCancelled WaitEnd = "cancelled"
+	WaitEndOpen      WaitEnd = "open"
 )
 
 // BodyType is the form of a body.
@@ -231,6 +256,15 @@ type Ask struct {
 	RetryAfterS        *int           `json:"retry_after_s"`
 
 	Extra map[string]json.RawMessage `json:"-"`
+	// Replayed says that an earlier call with the same idempotency key made the ask, and this one made nothing.
+	Replayed bool `json:"-"`
+}
+
+// WaitResult is an ask after a wait for its answer, and how the wait ended.
+type WaitResult struct {
+	Ask Ask     `json:"ask"`
+	End WaitEnd `json:"end"`
+
 	// Replayed says that an earlier call with the same idempotency key made the ask, and this one made nothing.
 	Replayed bool `json:"-"`
 }
@@ -430,4 +464,12 @@ type Page[T any] struct {
 	NextCursor *string `json:"next_cursor"`
 
 	Extra map[string]json.RawMessage `json:"-"`
+}
+
+// RawResponse is the answer to [Client.Request].
+type RawResponse struct {
+	Status  int         `json:"status"`
+	Headers http.Header `json:"headers"`
+	// JSON is the body, read as [encoding/json.Unmarshal] reads into an any; nil when there is none.
+	JSON any `json:"json"`
 }

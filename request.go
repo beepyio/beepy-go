@@ -5,6 +5,7 @@ package beepy
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // call is one call of the API, whatever the number of its tries.
@@ -22,8 +24,10 @@ type call struct {
 	method         string
 	path           string // from /v1/, percent-encoded
 	query          url.Values
-	body           any    // nil: none
-	idempotencyKey string // empty: none
+	body           any           // nil: none
+	idempotencyKey string        // empty: none
+	timeout        time.Duration // of one try; 0: the client's
+	once           bool          // never tried again
 }
 
 // answer is a whole HTTP answer; of a redirect, only the status.
@@ -34,6 +38,46 @@ type answer struct {
 }
 
 func (a *answer) isReplayed() bool { return a.header.Get("Idempotent-Replayed") == "true" }
+
+// Request calls an operation of the API that has no method here, with the same API key, errors and retries. The path
+// starts with /v1/ and is sent as it is; a query goes into the request, which may be nil. A GET or DELETE is tried
+// again when another try can help, any other method only with an idempotency key.
+func (c *Client) Request(ctx context.Context, method, path string, request *RawRequest) (*RawResponse, error) {
+	if request == nil {
+		request = &RawRequest{}
+	}
+	if method == "" {
+		return nil, configError("the method is empty")
+	}
+	// The path is put behind the API address: one that starts otherwise could name another host.
+	if !strings.HasPrefix(path, "/v1/") {
+		return nil, configError("the path must start with /v1/")
+	}
+	if strings.ContainsAny(path, "?#") {
+		return nil, configError("the path must not hold a query or a fragment; a query goes into RawRequest")
+	}
+	if request.IdempotencyKey != "" {
+		if err := checkIdempotencyKey("RawRequest", request.IdempotencyKey); err != nil {
+			return nil, err
+		}
+	}
+	got, _, err := c.core.send(ctx, call{
+		method:         method,
+		path:           path,
+		query:          request.Query,
+		body:           request.JSON,
+		idempotencyKey: request.IdempotencyKey,
+		once:           method != http.MethodGet && method != http.MethodDelete && request.IdempotencyKey == "",
+	})
+	if err != nil {
+		return nil, err
+	}
+	response := &RawResponse{Status: got.status, Headers: got.header}
+	if len(got.body) > 0 && json.Unmarshal(got.body, &response.JSON) != nil {
+		return nil, newAPIError(got, nil)
+	}
+	return response, nil
+}
 
 // send makes a call, with its retries. It also returns the number of the last try.
 func (c *core) send(ctx context.Context, what call) (*answer, int, error) {
@@ -50,7 +94,7 @@ func (c *core) send(ctx context.Context, what call) (*answer, int, error) {
 			return got, try, nil
 		}
 		wait, again := waitBefore(try+1, err)
-		if !again || try >= c.maxTries {
+		if !again || what.once || try >= c.maxTries {
 			return nil, try, err
 		}
 		if c.onRetry != nil {
@@ -64,7 +108,7 @@ func (c *core) send(ctx context.Context, what call) (*answer, int, error) {
 
 // exchange sends one request and reads its answer, all within the time limit.
 func (c *core) exchange(ctx context.Context, what call, body []byte) (*answer, error) {
-	limited, cancel := context.WithTimeout(ctx, c.timeout)
+	limited, cancel := context.WithTimeout(ctx, cmp.Or(what.timeout, c.timeout))
 	defer cancel()
 	request, err := c.newRequest(limited, what, body)
 	if err != nil {
@@ -168,6 +212,9 @@ func inPath(before, name, id, after string) (string, error) {
 	if id == "" {
 		return "", configError("the " + name + " is empty")
 	}
+	if id == "." || id == ".." {
+		return "", configError("the " + name + ` is "." or "..", which is a step in a path`)
+	}
 	const hex = "0123456789ABCDEF"
 	var b strings.Builder
 	b.WriteString(before)
@@ -249,8 +296,12 @@ func readValue(data json.RawMessage, into reflect.Value) error {
 	}
 	switch into.Kind() {
 	case reflect.Pointer:
-		into.Set(reflect.New(into.Type().Elem()))
-		return readValue(data, into.Elem())
+		value := reflect.New(into.Type().Elem())
+		err := readValue(data, value.Elem())
+		if err == nil || !value.Elem().IsZero() {
+			into.Set(value) // else it stays nil: a value of another type is no value, not an empty one
+		}
+		return err
 	case reflect.Struct:
 		return readObject(data, into)
 	case reflect.Slice:

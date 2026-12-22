@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Joystery Ltd
+
+package beepy
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"time"
+)
+
+const (
+	// defaultWaitTimeout is the time limit of a whole wait.
+	defaultWaitTimeout = 10 * time.Minute
+	// waitCallTimeout is the time limit of one wait call, which the API holds open for a while.
+	waitCallTimeout = 35 * time.Second
+
+	pauseWhenPending = time.Second // when the API does not say how long
+	pauseWhenBusy    = 5 * time.Second
+)
+
+// Wait makes one wait call: the API holds it open for a while and returns the ask, answered or still pending. Then
+// RetryAfterS says when to call again. It is never tried again by itself; [AsksService.WaitForAnswer] does all of that.
+func (s *AsksService) Wait(ctx context.Context, askID string) (*Ask, error) {
+	return s.wait(ctx, askID, waitCallTimeout)
+}
+
+func (s *AsksService) wait(ctx context.Context, askID string, limit time.Duration) (*Ask, error) {
+	path, err := askPath(askID, "/wait")
+	if err != nil {
+		return nil, err
+	}
+	got, _, err := s.core.send(ctx, call{method: http.MethodGet, path: path, timeout: limit, once: true})
+	if err != nil {
+		return nil, err
+	}
+	ask, err := read[Ask](got)
+	if err != nil {
+		return nil, err
+	}
+	if s, ok := wholeNumber(got.header.Get("Retry-After")); ok && s > 0 && ask.RetryAfterS == nil {
+		ask.RetryAfterS = &s
+	}
+	return ask, nil
+}
+
+// WaitForAnswer waits until an ask is answered, expired or canceled, or until the time limit of the wait passes; then
+// End is [WaitEndOpen] and the ask can still be answered. It takes [WithWaitTimeout].
+func (s *AsksService) WaitForAnswer(ctx context.Context, askID string, opts ...CallOption) (*WaitResult, error) {
+	limit, err := waitTimeoutOf(opts)
+	if err != nil {
+		return nil, err
+	}
+	return s.waitForAnswer(ctx, askID, limit)
+}
+
+// CreateAndWait sends an ask and waits for its answer, as [AsksService.Create] and [AsksService.WaitForAnswer] do. It
+// takes [WithIdempotencyKey] and [WithWaitTimeout].
+func (s *AsksService) CreateAndWait(ctx context.Context, ask *AskCreate, opts ...CallOption) (*WaitResult, error) {
+	limit, err := waitTimeoutOf(opts)
+	if err != nil {
+		return nil, err
+	}
+	created, err := s.Create(ctx, ask, opts...)
+	if err != nil {
+		return nil, err
+	}
+	if created.Status != AskStatusPending {
+		return &WaitResult{Ask: *created, End: WaitEnd(created.Status), Replayed: created.Replayed}, nil
+	}
+	result, err := s.waitForAnswer(ctx, created.ID, limit)
+	if err != nil {
+		return nil, err
+	}
+	result.Replayed = created.Replayed
+	return result, nil
+}
+
+func (s *AsksService) waitForAnswer(ctx context.Context, askID string, limit time.Duration) (*WaitResult, error) {
+	now := s.core.hooks.Now
+	deadline := now().Add(limit)
+	for left := limit; left > 0; left = deadline.Sub(now()) {
+		ask, err := s.wait(ctx, askID, min(waitCallTimeout, left))
+		var pause time.Duration
+		switch {
+		case err != nil && !isBusy(err):
+			return nil, err
+		case err != nil:
+			pause = pauseWhenBusy
+		case ask.Status != AskStatusPending:
+			return &WaitResult{Ask: *ask, End: WaitEnd(ask.Status)}, nil
+		default:
+			pause = pauseOf(ask, limit)
+		}
+		if pause = min(pause, deadline.Sub(now())); pause > 0 {
+			if err := s.core.hooks.Sleep(ctx, pause); err != nil {
+				return nil, err
+			}
+		}
+	}
+	ask, err := s.Get(ctx, askID)
+	if err != nil {
+		return nil, err
+	}
+	end := WaitEnd(ask.Status)
+	if ask.Status == AskStatusPending {
+		end = WaitEndOpen
+	}
+	return &WaitResult{Ask: *ask, End: end}, nil
+}
+
+// pauseOf is how long the API asks to wait before the next wait call, at most the limit.
+func pauseOf(ask *Ask, limit time.Duration) time.Duration {
+	switch s := ask.RetryAfterS; {
+	case s == nil || *s <= 0:
+		return pauseWhenPending
+	case int64(*s) > int64(limit/time.Second):
+		return limit
+	default:
+		return time.Duration(*s) * time.Second
+	}
+}
+
+// isBusy says whether a failed wait call means only that the API has no room or no connection now.
+func isBusy(err error) bool {
+	if e, ok := errors.AsType[*NetworkError](err); ok {
+		return e.Reason != reasonRedirect
+	}
+	e, ok := errors.AsType[*APIError](err)
+	return ok && (e.Status == http.StatusTooManyRequests || e.Status/100 == 5)
+}
+
+// The question and the option of a plain approval.
+const (
+	approvalQuestion = "confirm"
+	approvalOption   = "approve"
+)
+
+// Approved says whether the ask is answered and the answer to its question "confirm" is the option "approve", and only
+// that one. Everything else is false: no answer yet, another option, more than one option, a text, an ask that expired
+// or was canceled.
+//
+// The answer of a stand-in or of a test key counts too; AnsweredAs and Source of the answer tell them apart.
+func (a *Ask) Approved() bool { return a.ApprovedWith(approvalQuestion, approvalOption) }
+
+// ApprovedWith is [Ask.Approved] for a question and an option with other keys.
+func (a *Ask) ApprovedWith(question, option string) bool {
+	if a == nil || a.Status != AskStatusAnswered || a.Answer == nil {
+		return false
+	}
+	chosen := a.Answer.Answers[question].Options
+	return len(chosen) == 1 && chosen[0] == option
+}
+
+// Approved says whether the wait ended with an answer that approves. See [Ask.Approved].
+func (r *WaitResult) Approved() bool { return r.ApprovedWith(approvalQuestion, approvalOption) }
+
+// ApprovedWith is [WaitResult.Approved] for a question and an option with other keys.
+func (r *WaitResult) ApprovedWith(question, option string) bool {
+	return r != nil && r.End == WaitEndAnswered && r.Ask.ApprovedWith(question, option)
+}

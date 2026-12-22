@@ -12,6 +12,20 @@ import (
 // its run key.
 type RunsService struct{ core *core }
 
+// Start starts a run. When a run with the same run key is running already, it returns that one, with Replayed true. It
+// takes [WithIdempotencyKey].
+func (s *RunsService) Start(ctx context.Context, run *RunStart, opts ...CallOption) (*Run, error) {
+	if run == nil {
+		return nil, configError("the run is nil")
+	}
+	started, status, err := s.write(ctx, "/v1/runs", run, opts)
+	if err != nil {
+		return nil, err
+	}
+	started.Replayed = started.Replayed || status == http.StatusOK
+	return started, nil
+}
+
 // Get reads a run.
 func (s *RunsService) Get(ctx context.Context, run string) (*Run, error) {
 	path, err := runPath(run, "")
@@ -21,14 +35,53 @@ func (s *RunsService) Get(ctx context.Context, run string) (*Run, error) {
 	return fetch[Run](ctx, s.core, call{method: http.MethodGet, path: path})
 }
 
-// Heartbeat says that a run is still at work.
-func (s *RunsService) Heartbeat(ctx context.Context, run string) error {
+// Update reports the progress of a run.
+func (s *RunsService) Update(ctx context.Context, run string, update *RunUpdate) error {
+	if update == nil {
+		return configError("the update is nil")
+	}
 	path, err := runPath(run, "")
 	if err != nil {
 		return err
 	}
-	_, _, err = s.core.send(ctx, call{method: http.MethodPatch, path: path, body: struct{}{}})
+	_, _, err = s.core.send(ctx, call{method: http.MethodPatch, path: path, body: update})
 	return err
+}
+
+// Heartbeat says that a run is still at work.
+func (s *RunsService) Heartbeat(ctx context.Context, run string) error {
+	return s.Update(ctx, run, &RunUpdate{})
+}
+
+// End ends a run with its result. It takes [WithIdempotencyKey].
+func (s *RunsService) End(ctx context.Context, run string, end *RunEnd, opts ...CallOption) (*Run, error) {
+	if end == nil {
+		return nil, configError("the end of the run is nil")
+	}
+	path, err := runPath(run, "/end")
+	if err != nil {
+		return nil, err
+	}
+	ended, _, err := s.write(ctx, path, end, opts)
+	return ended, err
+}
+
+// write makes a call with an idempotency key. It also returns the HTTP status.
+func (s *RunsService) write(ctx context.Context, path string, body any, opts []CallOption) (*Run, int, error) {
+	key, err := idempotencyKeyOf(opts)
+	if err != nil {
+		return nil, 0, err
+	}
+	got, _, err := s.core.send(ctx, call{method: http.MethodPost, path: path, body: body, idempotencyKey: key})
+	if err != nil {
+		return nil, 0, err
+	}
+	run, err := read[Run](got)
+	if err != nil {
+		return nil, 0, err
+	}
+	run.Replayed = got.isReplayed()
+	return run, got.status, nil
 }
 
 func runPath(run, after string) (string, error) {

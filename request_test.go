@@ -141,13 +141,15 @@ func TestDroppedConnection(t *testing.T) {
 	}
 }
 
-type failingTransport struct{ err error }
+type transportFunc func(*http.Request) (*http.Response, error)
 
-func (f failingTransport) RoundTrip(*http.Request) (*http.Response, error) { return nil, f.err }
+func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestReasonsHoldNoTextOfAnAnswer(t *testing.T) {
 	client := clientOf(t, nil, WithMaxTries(1), WithHTTPClient(&http.Client{
-		Transport: failingTransport{errors.New("malformed MIME header line: X-Secret " + testKey)},
+		Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("malformed MIME header line: X-Secret " + testKey)
+		}),
 	}))
 	_, err := client.Posts.Get(t.Context(), "p")
 	wantNetworkError(t, err, "connection failed")
@@ -241,6 +243,33 @@ func TestAnIDIsOneSegment(t *testing.T) {
 	}
 }
 
+func TestAnIDIsNoStepInAPath(t *testing.T) {
+	client := clientOf(t, func(http.ResponseWriter, *http.Request) { t.Error("a request was sent") })
+	ctx := t.Context()
+	for _, id := range []string{"", ".", ".."} {
+		for name, err := range map[string]error{
+			"posts.get":            second(client.Posts.Get(ctx, id)),
+			"posts.resolve":        second(client.Posts.Resolve(ctx, id)),
+			"posts.retract":        client.Posts.Retract(ctx, id),
+			"asks.get":             second(client.Asks.Get(ctx, id)),
+			"asks.cancel":          second(client.Asks.Cancel(ctx, id)),
+			"asks.wait":            second(client.Asks.Wait(ctx, id)),
+			"asks.wait_for_answer": second(client.Asks.WaitForAnswer(ctx, id)),
+			"runs.get":             second(client.Runs.Get(ctx, id)),
+			"runs.update":          client.Runs.Update(ctx, id, &RunUpdate{}),
+			"runs.heartbeat":       client.Runs.Heartbeat(ctx, id),
+			"runs.end":             second(client.Runs.End(ctx, id, &RunEnd{Result: RunResultFailed})),
+			"channels.get":         second(client.Channels.Get(ctx, id)),
+		} {
+			if _, ok := errors.AsType[*ConfigError](err); !ok {
+				t.Errorf("%s with %q: got %v, want a ConfigError", name, id, err)
+			}
+		}
+	}
+}
+
+func second[T any](_ T, err error) error { return err }
+
 func TestReadObject(t *testing.T) {
 	var ask Ask
 	err := readObject([]byte(`{"id":"a","ID":"other","questions":[null,{"key":"k"}],"tags":[],"answer": null ,"new":{"x":1}}`), reflect.ValueOf(&ask).Elem())
@@ -261,8 +290,8 @@ func TestReadObject(t *testing.T) {
 }
 
 func TestProblemWithAFieldOfAnotherTypeIsStillAProblem(t *testing.T) {
-	problem := problemIn([]byte(`{"code":"x","title":"X","status":"409","errors":[{"field":1,"code":"c"}],"retry_after_s":-3,"scope":"global"}`))
-	if problem == nil || problem.Code != "x" || problem.Errors[0].Code != "c" || problem.Scope == nil {
+	problem := problemIn([]byte(`{"code":"x","title":"X","status":"409","errors":[{"field":1,"code":"c"}],"retry_after_s":-3,"scope":"global","limit":"many","ask":"gone"}`))
+	if problem == nil || problem.Code != "x" || problem.Errors[0].Code != "c" || problem.Scope == nil || problem.Limit != nil || problem.Ask != nil {
 		t.Fatalf("got %+v", problem)
 	}
 	if e := newAPIError(&answer{status: 409, header: http.Header{}}, problem); e.RetryAfterS != nil {

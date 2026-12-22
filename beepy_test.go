@@ -19,6 +19,7 @@ func TestNewRefusesBadOptions(t *testing.T) {
 		"no limit":            WithTimeout(0),
 		"negative limit":      WithTimeout(-time.Second),
 		"line break in token": WithUserAgent("my-app\r\nX-Other: 1"),
+		"token of spaces":     WithUserAgent("  "),
 		"nil HTTP client":     WithHTTPClient(nil),
 		"empty address":       WithBaseURL(""),
 		"address, no host":    WithBaseURL("https://"),
@@ -130,12 +131,53 @@ func TestIdempotencyKeyIsChecked(t *testing.T) {
 	}
 }
 
-func TestCreateRefusesWhatCannotBeSent(t *testing.T) {
+func TestWhatCannotBeSentIsRefused(t *testing.T) {
 	client := clientOf(t, func(http.ResponseWriter, *http.Request) { t.Error("a request was sent") })
-	for _, post := range []*PostCreate{nil, {Title: "x", Body: func() {}}} {
-		_, err := client.Posts.Create(t.Context(), post)
+	ctx, noJSON := t.Context(), func() {}
+	for name, err := range map[string]error{
+		"no post":                      second(client.Posts.Create(ctx, nil)),
+		"a post that is no JSON":       second(client.Posts.Create(ctx, &PostCreate{Title: "x", Body: noJSON})),
+		"no ask":                       second(client.Asks.Create(ctx, nil)),
+		"no ask to wait for":           second(client.Asks.CreateAndWait(ctx, nil)),
+		"an ask and no time":           second(client.Asks.CreateAndWait(ctx, &AskCreate{Title: "x"}, WithWaitTimeout(0))),
+		"a wait and no time":           second(client.Asks.WaitForAnswer(ctx, "a", WithWaitTimeout(-1))),
+		"no run":                       second(client.Runs.Start(ctx, nil)),
+		"a run with an empty key":      second(client.Runs.Start(ctx, &RunStart{RunKey: "r"}, WithIdempotencyKey(""))),
+		"no update":                    client.Runs.Update(ctx, "r", nil),
+		"no end":                       second(client.Runs.End(ctx, "r", nil)),
+		"an end with a key of spaces":  second(client.Runs.End(ctx, "r", &RunEnd{}, WithIdempotencyKey(" "))),
+		"a request that is no JSON":    second(client.Request(ctx, "POST", "/v1/x", &RawRequest{JSON: noJSON})),
+		"a request with a key of tabs": second(client.Request(ctx, "POST", "/v1/x", &RawRequest{IdempotencyKey: "\t"})),
+		"no method":                    second(client.Request(ctx, "", "/v1/x", nil)),
+		"a method of two words":        second(client.Request(ctx, "GET /", "/v1/x", nil)),
+	} {
 		if _, ok := errors.AsType[*ConfigError](err); !ok {
-			t.Errorf("got %v, want a ConfigError", err)
+			t.Errorf("%s: got %v, want a ConfigError", name, err)
 		}
+	}
+}
+
+// The path stands right behind the API address, so one that does not start with a slash could change the host.
+func TestARawPathCannotLeaveTheAPI(t *testing.T) {
+	var sent []string
+	transport := transportFunc(func(r *http.Request) (*http.Response, error) {
+		sent = append(sent, r.URL.String())
+		return nil, errors.New("not sent")
+	})
+	client, err := New(testKey, WithHTTPClient(&http.Client{Transport: transport}), WithMaxTries(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{
+		"", "/", "/v1", "v1/posts", ".example.invalid/v1/", "@example.invalid/v1/", ":1/v1/", "//example.invalid/v1/",
+		"https://example.invalid/v1/", "/v1/posts?limit=1", "/v1/posts#x", "/v1/a\nb",
+	} {
+		_, err := client.Request(t.Context(), http.MethodGet, path, nil)
+		if _, ok := errors.AsType[*ConfigError](err); !ok {
+			t.Errorf("%q: got %v, want a ConfigError", path, err)
+		}
+	}
+	if len(sent) > 0 {
+		t.Errorf("requests were sent to %q", sent)
 	}
 }

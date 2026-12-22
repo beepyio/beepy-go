@@ -62,6 +62,15 @@ type CallOption func(*callConfig)
 
 type callConfig struct {
 	idempotencyKey *string
+	waitTimeout    time.Duration
+}
+
+func callConfigOf(opts []CallOption) callConfig {
+	config := callConfig{waitTimeout: defaultWaitTimeout}
+	for _, opt := range opts {
+		opt(&config)
+	}
+	return config
 }
 
 // WithIdempotencyKey sets the idempotency key of a call. A second call with the same key does nothing new and returns
@@ -70,22 +79,38 @@ func WithIdempotencyKey(key string) CallOption {
 	return func(c *callConfig) { c.idempotencyKey = &key }
 }
 
+// WithWaitTimeout sets the time limit of a whole wait for an answer, in [AsksService.WaitForAnswer] and
+// [AsksService.CreateAndWait]. The default is 10 minutes.
+func WithWaitTimeout(limit time.Duration) CallOption {
+	return func(c *callConfig) { c.waitTimeout = limit }
+}
+
 // idempotencyKeyOf returns the key of the caller, or a new random one.
 func idempotencyKeyOf(opts []CallOption) (string, error) {
-	var config callConfig
-	for _, opt := range opts {
-		opt(&config)
-	}
-	switch key := config.idempotencyKey; {
-	case key == nil:
+	key := callConfigOf(opts).idempotencyKey
+	if key == nil {
 		return randomUUID(), nil
-	case strings.TrimSpace(*key) == "":
-		return "", configError("WithIdempotencyKey: the key is empty")
-	case !isHeaderText(*key):
-		return "", configError("WithIdempotencyKey: the key holds a control character")
-	default:
-		return *key, nil
 	}
+	return *key, checkIdempotencyKey("WithIdempotencyKey", *key)
+}
+
+func checkIdempotencyKey(option, key string) error {
+	switch {
+	case strings.TrimSpace(key) == "":
+		return configError(option + ": the idempotency key is empty")
+	case !isHeaderText(key):
+		return configError(option + ": the idempotency key holds a control character")
+	default:
+		return nil
+	}
+}
+
+func waitTimeoutOf(opts []CallOption) (time.Duration, error) {
+	limit := callConfigOf(opts).waitTimeout
+	if limit <= 0 {
+		return 0, configError("WithWaitTimeout: the time limit must be above 0")
+	}
+	return limit, nil
 }
 
 // randomUUID returns a UUID of version 4.

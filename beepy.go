@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"reflect"
 	"regexp"
 	"runtime"
 	"strings"
@@ -67,6 +68,10 @@ func init() {
 	hooks.Install = func(target any, h hooks.Hooks) {
 		target.(*Client).core.hooks = h
 	}
+	hooks.ReadAsk = func(data []byte) (any, error) {
+		ask := new(Ask)
+		return ask, readObject(data, reflect.ValueOf(ask).Elem())
+	}
 }
 
 // New makes a client. It reads nothing from the environment; see [NewFromEnv].
@@ -88,6 +93,9 @@ func New(apiKey string, opts ...ClientOption) (*Client, error) {
 	}
 	if !isHeaderText(config.userAgent) {
 		return nil, configError("WithUserAgent: the product token holds a control character")
+	}
+	if config.userAgent != "" && strings.TrimSpace(config.userAgent) == "" {
+		return nil, configError("WithUserAgent: the product token is only white space")
 	}
 	if config.httpClient == nil {
 		return nil, configError("WithHTTPClient: the client is nil")
