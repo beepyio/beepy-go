@@ -40,8 +40,9 @@ type answer struct {
 func (a *answer) isReplayed() bool { return a.header.Get("Idempotent-Replayed") == "true" }
 
 // Request calls an operation of the API that has no method here, with the same API key, errors and retries. The path
-// starts with /v1/ and is sent as it is; a query goes into the request, which may be nil. A GET or DELETE is tried
-// again when another try can help, any other method only with an idempotency key.
+// starts with /v1/ and is sent as it is, so put an ID into it with [net/url.PathEscape]; a query goes into the request,
+// which may be nil. A GET or DELETE is tried again when another try can help, any other method only with an idempotency
+// key.
 func (c *Client) Request(ctx context.Context, method, path string, request *RawRequest) (*RawResponse, error) {
 	if request == nil {
 		request = &RawRequest{}
@@ -49,12 +50,8 @@ func (c *Client) Request(ctx context.Context, method, path string, request *RawR
 	if method == "" {
 		return nil, configError("the method is empty")
 	}
-	// The path is put behind the API address: one that starts otherwise could name another host.
-	if !strings.HasPrefix(path, "/v1/") {
-		return nil, configError("the path must start with /v1/")
-	}
-	if strings.ContainsAny(path, "?#") {
-		return nil, configError("the path must not hold a query or a fragment; a query goes into RawRequest")
+	if err := checkRawPath(path); err != nil {
+		return nil, err
 	}
 	if request.IdempotencyKey != "" {
 		if err := checkIdempotencyKey("RawRequest", request.IdempotencyKey); err != nil {
@@ -207,12 +204,34 @@ func wholeNumber(text string) (int, bool) {
 	return n, true
 }
 
+// checkRawPath guards the key: the path is put right behind the API address, so one that starts otherwise could name
+// another host, and one with a step in it could be read as another path on the way.
+func checkRawPath(path string) error {
+	switch {
+	case !strings.HasPrefix(path, "/v1/"):
+		return configError("the path must start with /v1/")
+	case strings.ContainsAny(path, "?#"):
+		return configError("the path must not hold a query or a fragment; a query goes into RawRequest")
+	case strings.Contains(path, `\`) || !isVisibleASCII(path):
+		return configError("the path must be percent-encoded: it holds a backslash or a character that is not visible ASCII")
+	}
+	for segment := range strings.SplitSeq(path, "/") {
+		if isPathStep(segment) {
+			return configError(`the path must not hold a segment "." or ".."`)
+		}
+	}
+	return nil
+}
+
+// isPathStep names the two segments that a server or a proxy reads as a step in a path.
+func isPathStep(segment string) bool { return segment == "." || segment == ".." }
+
 // inPath puts an ID or a run key into a path as one segment.
 func inPath(before, name, id, after string) (string, error) {
 	if id == "" {
 		return "", configError("the " + name + " is empty")
 	}
-	if id == "." || id == ".." {
+	if isPathStep(id) {
 		return "", configError("the " + name + ` is "." or "..", which is a step in a path`)
 	}
 	const hex = "0123456789ABCDEF"

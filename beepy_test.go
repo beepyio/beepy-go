@@ -171,6 +171,8 @@ func TestARawPathCannotLeaveTheAPI(t *testing.T) {
 	for _, path := range []string{
 		"", "/", "/v1", "v1/posts", ".example.invalid/v1/", "@example.invalid/v1/", ":1/v1/", "//example.invalid/v1/",
 		"https://example.invalid/v1/", "/v1/posts?limit=1", "/v1/posts#x", "/v1/a\nb",
+		"/v1/.", "/v1/..", "/v1/../internal", "/v1/posts/../../x", "/v1/posts/./x", "/v1/posts/..", `/v1/posts\..\x`, `/v1/\`,
+		"/v1/a b", "/v1/caf\u00e9", "/v1/a\x7f", "/v1/a\xff", "/v1/a%zz",
 	} {
 		_, err := client.Request(t.Context(), http.MethodGet, path, nil)
 		if _, ok := errors.AsType[*ConfigError](err); !ok {
@@ -179,5 +181,12 @@ func TestARawPathCannotLeaveTheAPI(t *testing.T) {
 	}
 	if len(sent) > 0 {
 		t.Errorf("requests were sent to %q", sent)
+	}
+	for _, path := range []string{"/v1/", "/v1/...", "/v1/a..b/.c/d.", "/v1/posts/caf%C3%A9%2Fx"} {
+		sent = nil
+		_, _ = client.Request(t.Context(), http.MethodGet, path, nil)
+		if len(sent) != 1 || sent[0] != defaultBaseURL+path {
+			t.Errorf("%q: got requests to %q, want it sent as it is", path, sent)
+		}
 	}
 }
