@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strings"
 	"sync"
@@ -101,6 +102,59 @@ func TestRedirectWithAnEndlessBodyIsStillARedirect(t *testing.T) {
 	}, WithTimeout(5*time.Second))
 	_, err := client.Posts.Get(t.Context(), "p")
 	wantNetworkError(t, err, "redirect")
+}
+
+// A proxy could read the key of a plain HTTP call.
+func TestACallToThisMachineUsesNoProxy(t *testing.T) {
+	var proxied atomic.Int32
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		proxied.Add(1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer proxy.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, `{"id":"p"}`) }))
+	defer server.Close()
+	port := server.URL[strings.LastIndex(server.URL, ":"):]
+
+	proxyURL := func(*http.Request) (*url.URL, error) { return url.Parse(proxy.URL) }
+	callers := &http.Transport{Proxy: proxyURL}
+	defer callers.CloseIdleConnections()
+	platforms := http.DefaultTransport
+	defer func() { http.DefaultTransport = platforms }()
+	http.DefaultTransport = &http.Transport{Proxy: proxyURL} // as with HTTP_PROXY, which net/http reads only once
+
+	for name, opts := range map[string][]ClientOption{
+		"of the caller":   {WithHTTPClient(&http.Client{Transport: callers})},
+		"of the platform": nil,
+	} {
+		for _, host := range []string{"127.0.0.1", "localhost", "LOCALHOST", "[::1]"} {
+			t.Run(name+" "+host, func(t *testing.T) {
+				client, err := New(testKey, append([]ClientOption{WithBaseURL("http://" + host + port), WithMaxTries(1)}, opts...)...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				// Nothing listens on [::1]; there only the proxy counts.
+				if _, err := client.Posts.Get(t.Context(), "p"); err != nil && host != "[::1]" {
+					t.Error(err)
+				}
+				if proxied.Swap(0) != 0 {
+					t.Error("the call went to the proxy")
+				}
+			})
+		}
+		t.Run(name+" another host", func(t *testing.T) {
+			client, err := New(testKey, append([]ClientOption{WithBaseURL("https://api.example.invalid"), WithMaxTries(1)}, opts...)...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := client.Posts.Get(t.Context(), "p"); err == nil || proxied.Swap(0) != 1 {
+				t.Errorf("the call did not go to the proxy: %v", err)
+			}
+		})
+	}
+	if callers.Proxy == nil {
+		t.Error("the transport of the caller was changed")
+	}
 }
 
 func TestTheTimeLimitCoversTheBody(t *testing.T) {

@@ -107,6 +107,10 @@ func New(apiKey string, opts ...ClientOption) (*Client, error) {
 	if config.httpClient == nil {
 		return nil, configError("WithHTTPClient: the client is nil")
 	}
+	transport := config.httpClient.Transport
+	if isThisMachine(base.Hostname()) {
+		transport = withoutProxy(transport)
+	}
 	c := &core{
 		authorization: func() string { return "Bearer " + key },
 		baseURL:       base.String(),
@@ -115,7 +119,7 @@ func New(apiKey string, opts ...ClientOption) (*Client, error) {
 		timeout:       config.timeout,
 		maxTries:      max(config.maxTries, 1),
 		onRetry:       config.onRetry,
-		transport:     config.httpClient.Transport,
+		transport:     transport,
 		hooks:         hooks.Real(),
 	}
 	return &Client{
@@ -171,6 +175,21 @@ func checkedBaseURL(address string) (*url.URL, error) {
 
 func isThisMachine(host string) bool {
 	return host == "127.0.0.1" || host == "::1" || strings.EqualFold(host, "localhost")
+}
+
+// withoutProxy returns a transport that asks no proxy. A call to this machine may be plain HTTP, so a proxy could read
+// the key.
+func withoutProxy(transport http.RoundTripper) http.RoundTripper {
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	platform, ok := transport.(*http.Transport)
+	if !ok || platform.Proxy == nil {
+		return transport
+	}
+	platform = platform.Clone()
+	platform.Proxy = nil
+	return platform
 }
 
 var goVersion = regexp.MustCompile(`\d+\.\d+`)

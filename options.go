@@ -52,7 +52,7 @@ func WithOnRetry(hear func(err error, wait time.Duration, nextTry int)) ClientOp
 
 // WithHTTPClient makes the SDK send its requests through the Transport of an HTTP client of yours, for a proxy or
 // certificates of your own. Nothing else of that client is used: the SDK follows no redirect, keeps no cookie and has
-// its own time limits.
+// its own time limits. For an API address on this machine the proxy of an [http.Transport] is not used either.
 func WithHTTPClient(client *http.Client) ClientOption {
 	return func(c *clientConfig) { c.httpClient = client }
 }
