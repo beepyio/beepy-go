@@ -48,15 +48,16 @@ type Webhook struct {
 type WebhookOption func(*Webhook)
 
 // WithTolerance sets how far the time of an event may be from the clock of this machine, earlier or later. The default
-// is 5 minutes. An event that somebody caught and sends again later is refused by this check.
+// is 5 minutes, and it must be above 0. An event that somebody caught and sends again later is refused by this check.
 func WithTolerance(tolerance time.Duration) WebhookOption {
 	return func(w *Webhook) { w.tolerance = tolerance }
 }
 
-// NewWebhook makes a [Webhook] with the signing secret of an endpoint, with or without "whsec_" in front. A secret that
-// is empty or not base64 is a [*WebhookError].
+// NewWebhook makes a [Webhook] with the signing secret of an endpoint, with or without "whsec_" in front. White space at
+// both ends of the secret is cut. A secret that is empty or not base64 is a [*WebhookError], a tolerance that is not
+// above 0 is a [*ConfigError]. The Webhook is nil then, and refuses every event.
 func NewWebhook(secret string, opts ...WebhookOption) (*Webhook, error) {
-	key, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(secret, webhookSecretPrefix))
+	key, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(strings.TrimSpace(secret), webhookSecretPrefix))
 	if err != nil || len(key) == 0 {
 		return nil, &WebhookError{Reason: reasonBadSecret}
 	}
@@ -67,6 +68,9 @@ func NewWebhook(secret string, opts ...WebhookOption) (*Webhook, error) {
 	}
 	for _, opt := range opts {
 		opt(w)
+	}
+	if w.tolerance <= 0 {
+		return nil, configError("WithTolerance: the tolerance must be above 0")
 	}
 	return w, nil
 }

@@ -73,7 +73,7 @@ func TestAWebhookWithoutASecretRefusesEverything(t *testing.T) {
 }
 
 func TestNewWebhookRefusesWhatIsNoSecret(t *testing.T) {
-	for _, secret := range []string{"", "whsec_", "\n", "whsec_====", "bpy_test_example_key", "whsec_whsec_YWJj", " " + testSecret} {
+	for _, secret := range []string{"", "whsec_", "\n", "whsec_====", "bpy_test_example_key", "whsec_whsec_YWJj", " \t\r\n", " whsec_ ", "whsec_ YWJj"} {
 		webhook, err := NewWebhook(secret)
 		if webhook != nil {
 			t.Errorf("%q made a Webhook", secret)
@@ -81,6 +81,20 @@ func TestNewWebhookRefusesWhatIsNoSecret(t *testing.T) {
 		wantWebhookError(t, nil, err, "bad_secret")
 		if key := strings.TrimSpace(secret); len(key) > 6 && strings.Contains(err.Error(), key) {
 			t.Errorf("the error quotes the secret: %v", err)
+		}
+	}
+}
+
+func TestWhiteSpaceAroundTheSecretIsCut(t *testing.T) {
+	for _, secret := range []string{testSecret + "\n", "\r\n\t " + testSecret + " ", " " + testSecret[6:] + " "} {
+		webhook, err := NewWebhook(secret)
+		if err != nil {
+			t.Errorf("%q: %v", secret, err)
+			continue
+		}
+		webhook.now = func() time.Time { return testNow }
+		if _, err := webhook.Verify([]byte(testEvent), signedNow(testEvent)); err != nil {
+			t.Errorf("%q: %v", secret, err)
 		}
 	}
 }
@@ -111,10 +125,6 @@ func TestTheToleranceNeverSwitchesTheCheckOff(t *testing.T) {
 		{time.Minute, -time.Minute, true},
 		{time.Minute, 61 * time.Second, false},
 		{time.Minute, -61 * time.Second, false},
-		{0, 0, true},
-		{0, time.Second, false},
-		{-1, 0, false},
-		{-time.Hour, time.Second, false},
 	} {
 		webhook := webhookOf(t, WithTolerance(c.tolerance))
 		headers := signed(testSecretText, "msg_1", strconv.FormatInt(testNow.Add(-c.age).Unix(), 10), testEvent)
@@ -123,6 +133,15 @@ func TestTheToleranceNeverSwitchesTheCheckOff(t *testing.T) {
 			t.Errorf("tolerance %v, age %v: %v", c.tolerance, c.age, err)
 		} else if !c.ok {
 			wantWebhookError(t, event, err, "timestamp_out_of_tolerance")
+		}
+	}
+}
+
+func TestAToleranceMustBeAboveZero(t *testing.T) {
+	for _, tolerance := range []time.Duration{0, -1, -time.Hour} {
+		webhook, err := NewWebhook(testSecret, WithTolerance(tolerance))
+		if _, ok := err.(*ConfigError); !ok || webhook != nil {
+			t.Errorf("tolerance %v: got %v, %T %v; want a ConfigError", tolerance, webhook, err, err)
 		}
 	}
 }
