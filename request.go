@@ -47,8 +47,8 @@ func (c *Client) Request(ctx context.Context, method, path string, request *RawR
 	if request == nil {
 		request = &RawRequest{}
 	}
-	if method == "" {
-		return nil, configError("the method is empty")
+	if method == "" || strings.Trim(method, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") != "" {
+		return nil, configError("the method must be capital letters, such as GET")
 	}
 	if err := checkRawPath(path); err != nil {
 		return nil, err
@@ -216,8 +216,8 @@ func checkRawPath(path string) error {
 		return configError("the path must be percent-encoded: it holds a backslash or a character that is not visible ASCII")
 	}
 	for segment := range strings.SplitSeq(path, "/") {
-		if isPathStep(segment) {
-			return configError(`the path must not hold a segment "." or ".."`)
+		if isPathStep(strings.ReplaceAll(strings.ToLower(segment), "%2e", ".")) {
+			return configError(`the path must not hold a segment "." or "..", also not written with %2e`)
 		}
 	}
 	return nil
@@ -282,7 +282,10 @@ func problemIn(body []byte) *Problem {
 	return problem
 }
 
-var errNoObject = errors.New("not a JSON object")
+var (
+	errNoObject = errors.New("not a JSON object")
+	errNoEntry  = errors.New("an entry of a list or a map is null")
+)
 
 // readObject fills a struct from a JSON object. Names are compared exactly. A field that is missing or null keeps its
 // zero value, and a field the struct does not have goes to its Extra, when it has one. It reads all it can and returns
@@ -328,13 +331,50 @@ func readValue(data json.RawMessage, into reflect.Value) error {
 		if err := json.Unmarshal(data, &items); err != nil {
 			return err
 		}
-		into.Set(reflect.MakeSlice(into.Type(), len(items), len(items)))
+		list := reflect.MakeSlice(into.Type(), len(items), len(items))
 		var errs []error
 		for i, item := range items {
-			errs = append(errs, readValue(item, into.Index(i)))
+			whole, err := readEntry(item, list.Index(i))
+			if !whole {
+				return err
+			}
+			errs = append(errs, err)
 		}
+		into.Set(list)
+		return errors.Join(errs...)
+	case reflect.Map:
+		if into.Type().Elem().Kind() != reflect.Struct {
+			return json.Unmarshal(data, into.Addr().Interface()) // free data, where null is a value
+		}
+		var items map[string]json.RawMessage
+		if err := json.Unmarshal(data, &items); err != nil {
+			return err
+		}
+		entries := reflect.MakeMap(into.Type())
+		var errs []error
+		for key, item := range items {
+			entry := reflect.New(into.Type().Elem()).Elem()
+			whole, err := readEntry(item, entry)
+			if !whole {
+				return err
+			}
+			errs = append(errs, err)
+			entries.SetMapIndex(reflect.ValueOf(key), entry)
+		}
+		into.Set(entries)
 		return errors.Join(errs...)
 	default:
 		return json.Unmarshal(data, into.Addr().Interface())
 	}
+}
+
+// readEntry reads an entry of a list or a map. When it is null or has another type, it is not whole, and then neither
+// is the list: without the entry, an answer of two options could read as one of them. An object with a wrong field is
+// still whole.
+func readEntry(data json.RawMessage, into reflect.Value) (whole bool, err error) {
+	if string(data) == "null" {
+		return false, errNoEntry
+	}
+	err = readValue(data, into)
+	return err == nil || into.Kind() == reflect.Struct && data[0] == '{', err
 }

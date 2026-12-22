@@ -272,7 +272,7 @@ func second[T any](_ T, err error) error { return err }
 
 func TestReadObject(t *testing.T) {
 	var ask Ask
-	err := readObject([]byte(`{"id":"a","ID":"other","questions":[null,{"key":"k"}],"tags":[],"answer": null ,"new":{"x":1}}`), reflect.ValueOf(&ask).Elem())
+	err := readObject([]byte(`{"id":"a","ID":"other","questions":[{},{"key":"k"}],"tags":[],"answer": null ,"new":{"x":1}}`), reflect.ValueOf(&ask).Elem())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,6 +286,44 @@ func TestReadObject(t *testing.T) {
 		if err := readObject([]byte(body), reflect.ValueOf(new(Ask)).Elem()); err == nil {
 			t.Errorf("%q was read as an ask", body)
 		}
+	}
+}
+
+// A list or a map with an entry that is null or of another type is wrong as a whole. If the entry were dropped or read
+// as empty, an answer could say something else than the person did.
+func TestAWrongEntryMakesTheWholeFieldWrong(t *testing.T) {
+	for _, field := range []string{
+		`"answer":{"answers":{"confirm":{"options":["approve",null]}}}`,
+		`"answer":{"answers":{"confirm":{"options":["approve",7]}}}`,
+		`"answer":{"answers":{"confirm":{"options":["approve"]},"other":null}}`,
+		`"answer":{"answers":{"confirm":{"options":["approve"]},"other":"x"}}`,
+		`"answer":{"answers":[{"options":["approve"]}]}`,
+		`"tags":["a",null]`,
+		`"questions":[null]`,
+		`"questions":["x"]`,
+		`"questions":[{"key":"confirm","options":[null]}]`,
+	} {
+		body := `{"id":"a","status":"answered",` + field + `}`
+		client := clientOf(t, func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, body) })
+		ask, err := client.Asks.Get(t.Context(), "a")
+		if e, ok := errors.AsType[*APIError](err); !ok || e.Code != "http_200" || ask != nil {
+			t.Errorf("%s: got %+v, %v, want the error http_200", field, ask, err)
+		}
+		event, err := readEvent("msg_1", []byte(`{"type":"ask.answered","data":{"ask":`+body+`}}`))
+		if err != nil || event.Ask != nil || event.Ask.Approved() {
+			t.Errorf("%s: got the event %+v, %v, want one without an ask", field, event, err)
+		}
+	}
+
+	var ask Ask
+	free := `{"metadata":{"a":null,"b":[null]},"answer":{"answers":{"confirm":{"options":["approve"],"new":1},"note":{"text":"x"}}},"status":"answered"}`
+	if err := readObject([]byte(free), reflect.ValueOf(&ask).Elem()); err != nil || len(ask.Metadata) != 2 || !ask.Approved() || *ask.Answer.Answers["note"].Text != "x" {
+		t.Errorf("got %+v, %v", ask, err)
+	}
+
+	problem := problemIn([]byte(`{"code":"x","title":"X","errors":[{"code":"c"},null],"ask":{"id":"a","tags":[1]}}`))
+	if problem == nil || problem.Code != "x" || problem.Errors != nil || problem.Ask == nil || problem.Ask.ID != "a" || problem.Ask.Tags != nil {
+		t.Errorf("got %+v", problem)
 	}
 }
 

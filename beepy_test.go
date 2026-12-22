@@ -150,6 +150,9 @@ func TestWhatCannotBeSentIsRefused(t *testing.T) {
 		"a request with a key of tabs": second(client.Request(ctx, "POST", "/v1/x", &RawRequest{IdempotencyKey: "\t"})),
 		"no method":                    second(client.Request(ctx, "", "/v1/x", nil)),
 		"a method of two words":        second(client.Request(ctx, "GET /", "/v1/x", nil)),
+		"a method in small letters":    second(client.Request(ctx, "get", "/v1/x", nil)),
+		"a method with a digit":        second(client.Request(ctx, "GET1", "/v1/x", nil)),
+		"a method with a line break":   second(client.Request(ctx, "GET\n", "/v1/x", nil)),
 	} {
 		if _, ok := errors.AsType[*ConfigError](err); !ok {
 			t.Errorf("%s: got %v, want a ConfigError", name, err)
@@ -172,6 +175,7 @@ func TestARawPathCannotLeaveTheAPI(t *testing.T) {
 		"", "/", "/v1", "v1/posts", ".example.invalid/v1/", "@example.invalid/v1/", ":1/v1/", "//example.invalid/v1/",
 		"https://example.invalid/v1/", "/v1/posts?limit=1", "/v1/posts#x", "/v1/a\nb",
 		"/v1/.", "/v1/..", "/v1/../internal", "/v1/posts/../../x", "/v1/posts/./x", "/v1/posts/..", `/v1/posts\..\x`, `/v1/\`,
+		"/v1/%2e", "/v1/%2E%2e/x", "/v1/posts/.%2e/x", "/v1/posts/%2E./x", "/v1/posts/%2e",
 		"/v1/a b", "/v1/caf\u00e9", "/v1/a\x7f", "/v1/a\xff", "/v1/a%zz",
 	} {
 		_, err := client.Request(t.Context(), http.MethodGet, path, nil)
@@ -182,7 +186,7 @@ func TestARawPathCannotLeaveTheAPI(t *testing.T) {
 	if len(sent) > 0 {
 		t.Errorf("requests were sent to %q", sent)
 	}
-	for _, path := range []string{"/v1/", "/v1/...", "/v1/a..b/.c/d.", "/v1/posts/caf%C3%A9%2Fx"} {
+	for _, path := range []string{"/v1/", "/v1/...", "/v1/a..b/.c/d.", "/v1/posts/caf%C3%A9%2Fx", "/v1/a%2eb/%2e%2e%2e"} {
 		sent = nil
 		_, _ = client.Request(t.Context(), http.MethodGet, path, nil)
 		if len(sent) != 1 || sent[0] != defaultBaseURL+path {
