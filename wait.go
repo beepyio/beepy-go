@@ -15,6 +15,8 @@ const (
 	defaultWaitTimeout = 10 * time.Minute
 	// waitCallTimeout is the time limit of one wait call, which the API holds open for a while.
 	waitCallTimeout = 35 * time.Second
+	// lastReadTimeout is the longest time limit of the read at the end of a wait.
+	lastReadTimeout = 10 * time.Second
 
 	pauseWhenPending = time.Second // when the API does not say how long
 	pauseWhenBusy    = 5 * time.Second
@@ -35,7 +37,7 @@ func (s *AsksService) wait(ctx context.Context, askID string, limit time.Duratio
 	if err != nil {
 		return nil, err
 	}
-	ask, err := read[Ask](got)
+	ask, err := readAsk(got, askID)
 	if err != nil {
 		return nil, err
 	}
@@ -46,9 +48,10 @@ func (s *AsksService) wait(ctx context.Context, askID string, limit time.Duratio
 }
 
 // WaitForAnswer waits until an ask is answered, expired or canceled, or until the time limit of the wait passes; then
-// End is [WaitEndOpen] and the ask can still be answered. It takes [WithWaitTimeout].
+// End is [WaitEndOpen] and the ask can still be answered. The ask is read once more at the end, so the wait may last up
+// to 10 seconds longer. It takes [WithWaitTimeout].
 func (s *AsksService) WaitForAnswer(ctx context.Context, askID string, opts ...CallOption) (*WaitResult, error) {
-	limit, err := waitTimeoutOf(opts)
+	limit, err := optionsOfWait(opts)
 	if err != nil {
 		return nil, err
 	}
@@ -57,12 +60,16 @@ func (s *AsksService) WaitForAnswer(ctx context.Context, askID string, opts ...C
 
 // CreateAndWait sends an ask and waits for its answer, as [AsksService.Create] and [AsksService.WaitForAnswer] do. It
 // takes [WithIdempotencyKey] and [WithWaitTimeout].
+//
+// When it returns an error, also that of a context that ended, the ask may have been sent and may still be open, and
+// nothing here names it. Use [AsksService.Create] and then [AsksService.WaitForAnswer] to keep its ID, for example to
+// wait again or to cancel it.
 func (s *AsksService) CreateAndWait(ctx context.Context, ask *AskCreate, opts ...CallOption) (*WaitResult, error) {
-	limit, err := waitTimeoutOf(opts)
+	key, limit, err := optionsOfWriteAndWait(opts)
 	if err != nil {
 		return nil, err
 	}
-	created, err := s.Create(ctx, ask, opts...)
+	created, err := s.create(ctx, ask, key)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +106,7 @@ func (s *AsksService) waitForAnswer(ctx context.Context, askID string, limit tim
 			}
 		}
 	}
-	ask, err := s.Get(ctx, askID)
+	ask, err := s.one(ctx, askID, call{method: http.MethodGet, timeout: min(lastReadTimeout, s.core.timeout), once: true})
 	if err != nil {
 		return nil, err
 	}

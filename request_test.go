@@ -290,7 +290,7 @@ func TestAnIDIsOneSegment(t *testing.T) {
 		if want := "/v1/posts/a%2Fb%3Fc%3D%C3%A9%25%20-._~%3A%40/resolve"; r.RequestURI != want {
 			t.Errorf("got %s, want %s", r.RequestURI, want)
 		}
-		io.WriteString(w, `{}`)
+		io.WriteString(w, `{"id":"p"}`)
 	})
 	if _, err := client.Posts.Resolve(t.Context(), "a/b?c=é% -._~:@"); err != nil {
 		t.Fatal(err)

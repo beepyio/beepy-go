@@ -76,7 +76,7 @@ func TestAWaitCallHasItsOwnLimit(t *testing.T) {
 	transport := transportFunc(func(r *http.Request) (*http.Response, error) {
 		end, _ := r.Context().Deadline()
 		limits = append(limits, time.Until(end).Round(time.Second))
-		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"status":"answered"}`))}, nil
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"id":"a","status":"answered"}`))}, nil
 	})
 	client, err := New(testKey, WithHTTPClient(&http.Client{Transport: transport}))
 	if err != nil {
@@ -112,7 +112,7 @@ func TestARedirectEndsAWait(t *testing.T) {
 func TestTheEndOfTheContextStopsAWait(t *testing.T) {
 	for name, answer := range map[string]http.HandlerFunc{
 		"during a pause": func(w http.ResponseWriter, _ *http.Request) {
-			io.WriteString(w, `{"status":"pending","retry_after_s":60}`)
+			io.WriteString(w, `{"id":"a","status":"pending","retry_after_s":60}`)
 		},
 		"during a call":    func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() },
 		"while it is busy": func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) },
@@ -161,5 +161,117 @@ func TestNoAskIsNoApproval(t *testing.T) {
 	blank := Ask{Status: AskStatusAnswered, Answer: &AskAnswer{Answers: map[string]AnswerValue{"confirm": {}}}}
 	if blank.Approved() || blank.ApprovedWith("other", "") {
 		t.Error("an answer without an option was approved")
+	}
+}
+
+// The answer of another ask must never count for this one.
+func TestAnotherAskIsNoAnswer(t *testing.T) {
+	const approved = `"status":"answered","answer":{"answers":{"confirm":{"options":["approve"]}}}`
+	calls := map[string]func(*Client) (*Ask, error){
+		"asks.get":    func(c *Client) (*Ask, error) { return c.Asks.Get(t.Context(), "ask-a") },
+		"asks.wait":   func(c *Client) (*Ask, error) { return c.Asks.Wait(t.Context(), "ask-a") },
+		"asks.cancel": func(c *Client) (*Ask, error) { return c.Asks.Cancel(t.Context(), "ask-a") },
+		"asks.wait_for_answer": func(c *Client) (*Ask, error) {
+			result, err := c.Asks.WaitForAnswer(t.Context(), "ask-a")
+			if err != nil {
+				return nil, err
+			}
+			return &result.Ask, nil
+		},
+		"asks.wait_for_answer, the last read": func(c *Client) (*Ask, error) {
+			result, err := c.Asks.WaitForAnswer(t.Context(), "ask-a", WithWaitTimeout(time.Nanosecond))
+			if err != nil {
+				return nil, err
+			}
+			return &result.Ask, nil
+		},
+		"asks.create_and_wait": func(c *Client) (*Ask, error) {
+			result, err := c.Asks.CreateAndWait(t.Context(), &AskCreate{Title: "x"})
+			if err != nil {
+				return nil, err
+			}
+			return &result.Ask, nil
+		},
+	}
+	for name, call := range calls {
+		for id, ok := range map[string]bool{
+			`"id":"ask-a",`: true, `"id":"ASK-A",`: true,
+			`"id":"ask-b",`: false, `"id":"ask-a ",`: false, `"id":"",`: false, `"id":null,`: false, `"ID":"ask-a",`: false, ``: false,
+		} {
+			t.Run(name+" "+id, func(t *testing.T) {
+				var reads int
+				client := clientOf(t, func(w http.ResponseWriter, r *http.Request) {
+					if r.Method == http.MethodPost {
+						io.WriteString(w, `{"id":"ask-a","status":"pending"}`)
+						return
+					}
+					reads++
+					io.WriteString(w, `{`+id+approved+`}`)
+				})
+				ask, err := call(client)
+				if ok && (err != nil || !ask.Approved()) {
+					t.Errorf("got %+v, %v, want the ask", ask, err)
+				} else if !ok {
+					wantAPIError(t, err, "http_200")
+					if ask.Approved() {
+						t.Error("another ask approves")
+					}
+				}
+				if reads != 1 {
+					t.Errorf("%d reads, want 1", reads)
+				}
+			})
+		}
+	}
+
+	// The ask in the error of a cancel is told, not compared.
+	client := clientOf(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		io.WriteString(w, `{"code":"ask_closed","title":"Closed.","ask":{"id":"ask-b"}}`)
+	})
+	_, err := client.Asks.Cancel(t.Context(), "ask-a")
+	wantAPIError(t, err, "ask_closed")
+}
+
+func TestTheLastReadOfAWaitIsOneShortTry(t *testing.T) {
+	for _, c := range []struct{ client, want time.Duration }{{15 * time.Second, 10 * time.Second}, {3 * time.Second, 3 * time.Second}} {
+		var limits []time.Duration
+		transport := transportFunc(func(r *http.Request) (*http.Response, error) {
+			if strings.HasSuffix(r.URL.Path, "/wait") {
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			}
+			end, _ := r.Context().Deadline()
+			limits = append(limits, time.Until(end).Round(time.Second))
+			return nil, io.EOF
+		})
+		client := clientOf(t, nil, WithTimeout(c.client), WithHTTPClient(&http.Client{Transport: transport}))
+		result, err := client.Asks.WaitForAnswer(t.Context(), "a", WithWaitTimeout(time.Millisecond))
+		wantNetworkError(t, err, "EOF")
+		if result != nil || len(limits) != 1 || limits[0] != c.want {
+			t.Errorf("got %+v and reads with the limits %v, want one of %v", result, limits, c.want)
+		}
+	}
+}
+
+func TestAStatusNobodyKnowsIsNoAnswer(t *testing.T) {
+	const answer = `"answer":{"answers":{"confirm":{"options":["approve"]}}}`
+	for _, status := range []string{"superseded", "Answered", "answered ", "approved", ""} {
+		body := `{"id":"a","status":"` + status + `",` + answer + `}`
+		client := clientOf(t, func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, body) })
+		for name, call := range map[string]func() (*WaitResult, error){
+			"wait_for_answer": func() (*WaitResult, error) { return client.Asks.WaitForAnswer(t.Context(), "a") },
+			"the last read": func() (*WaitResult, error) {
+				return client.Asks.WaitForAnswer(t.Context(), "a", WithWaitTimeout(time.Nanosecond))
+			},
+			"create_and_wait": func() (*WaitResult, error) {
+				return client.Asks.CreateAndWait(t.Context(), &AskCreate{Title: "x"})
+			},
+		} {
+			result, err := call()
+			if err != nil || string(result.End) != status || result.Approved() || result.Ask.Approved() {
+				t.Errorf("%s with %q: got %+v, %v, want this end and no approval", name, status, result, err)
+			}
+		}
 	}
 }

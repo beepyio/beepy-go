@@ -4,8 +4,10 @@
 package beepy
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,16 +30,25 @@ type call struct {
 	idempotencyKey string        // empty: none
 	timeout        time.Duration // of one try; 0: the client's
 	once           bool          // never tried again
+	status         int           // the only good one, for a call that returns nothing; 0: any 2xx
 }
 
-// answer is a whole HTTP answer; of a redirect, only the status.
+// largestBody is how many bytes the body of an answer may have, after unpacking.
+const largestBody = 32 << 20
+
+// answer is a whole HTTP answer. Of a redirect and a switch of the protocol it is only the status.
 type answer struct {
-	status int
-	header http.Header
-	body   []byte
+	status       int
+	header       http.Header
+	body         []byte
+	isUnreadable bool // the body is too large or cannot be unpacked
 }
 
-func (a *answer) isReplayed() bool { return a.header.Get("Idempotent-Replayed") == "true" }
+// isReplayed says whether an earlier call with the same idempotency key did the work. A key the SDK made belongs to
+// this call alone, so there the header only tells of an earlier try.
+func (a *answer) isReplayed(key idempotencyKey) bool {
+	return key.isOfCaller && a.header.Get("Idempotent-Replayed") == "true"
+}
 
 // Request calls an operation of the API that has no method here, with the same API key, errors and retries. The path
 // starts with /v1/ and is sent as it is, so put an ID into it with [net/url.PathEscape]; a query goes into the request,
@@ -57,6 +68,9 @@ func (c *Client) Request(ctx context.Context, method, path string, request *RawR
 		if err := checkIdempotencyKey("RawRequest", request.IdempotencyKey); err != nil {
 			return nil, err
 		}
+	}
+	if err := checkNoBytes("RawRequest.JSON", request.JSON); err != nil {
+		return nil, err
 	}
 	got, _, err := c.core.send(ctx, call{
 		method:         method,
@@ -86,12 +100,12 @@ func (c *core) send(ctx context.Context, what call) (*answer, int, error) {
 		}
 	}
 	for try := 1; ; try++ {
-		got, err := c.exchange(ctx, what, body)
+		got, isFinal, err := c.exchange(ctx, what, body)
 		if err == nil {
 			return got, try, nil
 		}
 		wait, again := waitBefore(try+1, err)
-		if !again || what.once || try >= c.maxTries {
+		if !again || isFinal || what.once || try >= c.maxTries {
 			return nil, try, err
 		}
 		if c.onRetry != nil {
@@ -103,28 +117,33 @@ func (c *core) send(ctx context.Context, what call) (*answer, int, error) {
 	}
 }
 
-// exchange sends one request and reads its answer, all within the time limit.
-func (c *core) exchange(ctx context.Context, what call, body []byte) (*answer, error) {
+// exchange sends one request and reads its answer, all within the time limit. When isFinal is true, another try would
+// not help, whatever the error says.
+func (c *core) exchange(ctx context.Context, what call, body []byte) (got *answer, isFinal bool, err error) {
 	limited, cancel := context.WithTimeout(ctx, cmp.Or(what.timeout, c.timeout))
 	defer cancel()
 	request, err := c.newRequest(limited, what, body)
 	if err != nil {
-		return nil, err
+		return nil, true, err
 	}
-	got, err := c.roundTrip(request)
+	got, err = c.roundTrip(request)
 	switch {
-	case err == nil && got.status/100 == 2:
-		return got, nil
-	case err == nil && got.status/100 == 3:
-		return nil, &NetworkError{URL: c.origin, Reason: reasonRedirect}
-	case err == nil:
-		return nil, newAPIError(got, problemIn(got.body))
-	case ctx.Err() != nil:
-		return nil, ctx.Err()
-	case limited.Err() != nil:
-		return nil, &NetworkError{URL: c.origin, Reason: reasonTimeout}
+	case err != nil && ctx.Err() != nil:
+		return nil, true, ctx.Err()
+	case err != nil && limited.Err() != nil:
+		return nil, false, &NetworkError{URL: c.origin, Reason: reasonTimeout}
+	case err != nil:
+		return nil, false, &NetworkError{URL: c.origin, Reason: reasonOf(err)}
+	case got.status/100 == 3:
+		return nil, true, &NetworkError{URL: c.origin, Reason: reasonRedirect}
+	case got.isUnreadable:
+		return nil, true, newAPIError(got, nil)
+	case got.status/100 != 2:
+		return nil, false, newAPIError(got, problemIn(got.body))
+	case what.status != 0 && got.status != what.status:
+		return nil, true, newAPIError(got, nil) // such as a page of a proxy: it does not say that the API did the work
 	default:
-		return nil, &NetworkError{URL: c.origin, Reason: reasonOf(err)}
+		return got, false, nil
 	}
 }
 
@@ -149,29 +168,94 @@ func (c *core) newRequest(ctx context.Context, what call, body []byte) (*http.Re
 	if what.idempotencyKey != "" {
 		request.Header.Set("Idempotency-Key", what.idempotencyKey)
 	}
+	if platform, ok := c.roundTripper().(*http.Transport); what.method != http.MethodHead && !(ok && platform.DisableCompression) {
+		// Asked for here and not by net/http, which would unpack the body itself: then a broken one looks like a lost
+		// connection.
+		request.Header.Set("Accept-Encoding", "gzip")
+	}
 	return request, nil
+}
+
+func (c *core) roundTripper() http.RoundTripper {
+	if c.transport == nil {
+		return http.DefaultTransport
+	}
+	return c.transport
 }
 
 // roundTrip uses the transport itself, not an http.Client: only that way no setting of a caller's client can follow a
 // redirect, which would carry the key to another address, or add a cookie.
 func (c *core) roundTrip(request *http.Request) (*answer, error) {
-	transport := c.transport
-	if transport == nil {
-		transport = http.DefaultTransport
-	}
-	response, err := transport.RoundTrip(request)
+	response, err := c.roundTripper().RoundTrip(request)
 	if err != nil {
 		return nil, err
 	}
 	defer response.Body.Close()
-	if response.StatusCode/100 == 3 {
-		return &answer{status: response.StatusCode}, nil // final, whatever its body does
+	if group := response.StatusCode / 100; group == 1 || group == 3 {
+		// Final, whatever the body does. After a switch of the protocol it is the bare connection, and no time limit
+		// ends a read from it.
+		return &answer{status: response.StatusCode}, nil
 	}
-	body, err := io.ReadAll(response.Body)
-	if err != nil {
+	got := &answer{status: response.StatusCode, header: response.Header}
+	encoding := strings.ToLower(strings.Join(response.Header.Values("Content-Encoding"), ","))
+	got.body, err = readBody(response.Body, encoding)
+	switch {
+	case err == errUnreadable:
+		got.isUnreadable = true
+	case err != nil:
 		return nil, err
+	case encoding == "gzip":
+		got.header = got.header.Clone()
+		got.header.Del("Content-Encoding") // both tell of the packed body
+		got.header.Del("Content-Length")
 	}
-	return &answer{status: response.StatusCode, header: response.Header, body: body}, nil
+	return got, nil
+}
+
+var errUnreadable = errors.New("the body is too large or cannot be unpacked")
+
+// readBody reads and unpacks a body. The error is errUnreadable, or that of the connection.
+func readBody(body io.Reader, encoding string) ([]byte, error) {
+	connection := &errorKeeper{reader: body}
+	packed := bufio.NewReader(connection)
+	if _, err := packed.Peek(1); err == io.EOF {
+		return nil, nil // nothing to unpack, whatever the encoding
+	}
+	var plain io.Reader = packed
+	switch encoding {
+	case "", "identity":
+	case "gzip":
+		unpacked, err := gzip.NewReader(packed)
+		if err != nil {
+			return nil, cmp.Or(connection.err, errUnreadable)
+		}
+		plain = unpacked
+	default:
+		return nil, errUnreadable
+	}
+	content, err := io.ReadAll(io.LimitReader(plain, largestBody+1))
+	switch {
+	case len(content) > largestBody:
+		return nil, errUnreadable
+	case err != nil:
+		return nil, cmp.Or(connection.err, errUnreadable)
+	default:
+		return content, nil
+	}
+}
+
+// errorKeeper remembers the error of a connection, which is else hard to tell from one of the unpacking.
+type errorKeeper struct {
+	reader io.Reader
+	err    error // nil at the regular end
+}
+
+func (k *errorKeeper) Read(into []byte) (int, error) {
+	n, err := k.reader.Read(into)
+	if err != nil && err != io.EOF {
+		k.err = err
+	}
+	return n, err
 }
 
 func newAPIError(got *answer, problem *Problem) *APIError {
@@ -267,14 +351,33 @@ func read[T any](got *answer) (*T, error) {
 	return value, nil
 }
 
-// problemIn returns the problem in the body of an answer, or nil when it is something else. A problem has a code and a
-// title; a field of another type than expected is passed over.
-func problemIn(body []byte) *Problem {
-	var has struct {
-		Code  *string `json:"code"`
-		Title *string `json:"title"`
+// readWritten reads the object that a call has written. One without an ID is not from the API, or not about the work.
+func readWritten[T any](got *answer) (*T, error) {
+	value, err := read[T](got)
+	if err == nil && reflect.ValueOf(value).Elem().FieldByName("ID").String() == "" {
+		return nil, newAPIError(got, nil)
 	}
-	if json.Unmarshal(body, &has) != nil || has.Code == nil || has.Title == nil {
+	return value, err
+}
+
+// readAsk reads the ask that a call is about. Another one is an error: its answer must never count for this one.
+func readAsk(got *answer, askID string) (*Ask, error) {
+	ask, err := read[Ask](got)
+	if err == nil && !strings.EqualFold(ask.ID, askID) {
+		return nil, newAPIError(got, nil)
+	}
+	return ask, err
+}
+
+// problemIn returns the problem in the body of an answer, or nil when it is something else. A problem has a title and a
+// code that is not empty; a field of another type than expected is passed over.
+func problemIn(body []byte) *Problem {
+	var fields map[string]json.RawMessage
+	var code, title *string
+	if json.Unmarshal(body, &fields) != nil || json.Unmarshal(fields["code"], &code) != nil || json.Unmarshal(fields["title"], &title) != nil {
+		return nil
+	}
+	if code == nil || *code == "" || title == nil {
 		return nil
 	}
 	problem := new(Problem)
@@ -285,6 +388,7 @@ func problemIn(body []byte) *Problem {
 var (
 	errNoObject = errors.New("not a JSON object")
 	errNoEntry  = errors.New("an entry of a list or a map is null")
+	errNotWhole = errors.New("not a whole number, or one too large")
 )
 
 // readObject fills a struct from a JSON object. Names are compared exactly. A field that is missing or null keeps its
@@ -344,7 +448,7 @@ func readValue(data json.RawMessage, into reflect.Value) error {
 		return errors.Join(errs...)
 	case reflect.Map:
 		if into.Type().Elem().Kind() != reflect.Struct {
-			return json.Unmarshal(data, into.Addr().Interface()) // free data, where null is a value
+			return readFree(data, into.Addr().Interface()) // where null is a value
 		}
 		var items map[string]json.RawMessage
 		if err := json.Unmarshal(data, &items); err != nil {
@@ -363,9 +467,50 @@ func readValue(data json.RawMessage, into reflect.Value) error {
 		}
 		into.Set(entries)
 		return errors.Join(errs...)
+	case reflect.Int:
+		number, err := readWhole(string(data))
+		into.SetInt(int64(number))
+		return err
 	default:
 		return json.Unmarshal(data, into.Addr().Interface())
 	}
+}
+
+// readFree reads data whose form only the caller knows. A number stays the text it is, because a float64 would change
+// a large one.
+func readFree(data []byte, into any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode(into)
+}
+
+// readWhole reads a JSON value that is a whole number, however it is written: 3, 3.0 and 30e-1 are the same.
+func readWhole(value string) (int, error) {
+	if number, err := strconv.Atoi(value); err == nil {
+		return number, nil
+	}
+	mantissa, power, hasPower := strings.Cut(strings.ToLower(value), "e")
+	whole, part, _ := strings.Cut(mantissa, ".")
+	digits := strings.TrimRight(whole+part, "0")
+	if digits == "" || digits == "-" {
+		return 0, nil
+	}
+	exponent := 0
+	if hasPower {
+		var err error
+		if exponent, err = strconv.Atoi(power); err != nil {
+			return 0, errNotWhole
+		}
+	}
+	zeros := len(whole) - len(digits) + exponent // that belong behind the digits
+	if zeros < 0 || zeros > 20 {
+		return 0, errNotWhole
+	}
+	number, err := strconv.Atoi(digits + strings.Repeat("0", zeros))
+	if err != nil {
+		return 0, errNotWhole
+	}
+	return number, nil
 }
 
 // readEntry reads an entry of a list or a map. When it is null or has another type, it is not whole, and then neither

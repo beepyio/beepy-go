@@ -27,6 +27,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/beepyio/beepy-go/internal/hooks"
@@ -85,6 +86,9 @@ func init() {
 func New(apiKey string, opts ...ClientOption) (*Client, error) {
 	config := clientConfig{baseURL: defaultBaseURL, timeout: defaultTimeout, maxTries: defaultMaxTries, httpClient: &http.Client{}}
 	for _, opt := range opts {
+		if opt == nil {
+			return nil, configError("an option of the client is nil")
+		}
 		opt(&config)
 	}
 	key, err := checkedKey(apiKey)
@@ -187,9 +191,20 @@ func withoutProxy(transport http.RoundTripper) http.RoundTripper {
 	if !ok || platform.Proxy == nil {
 		return transport
 	}
-	platform = platform.Clone()
-	platform.Proxy = nil
-	return platform
+	direct.Lock()
+	defer direct.Unlock()
+	if direct.of != platform {
+		direct.of, direct.copy = platform, platform.Clone()
+		direct.copy.Proxy = nil
+	}
+	return direct.copy
+}
+
+// direct is the last copy that withoutProxy made. Each copy keeps connections of its own, so a program that makes a
+// client for every call would else leave one behind each time.
+var direct struct {
+	sync.Mutex
+	of, copy *http.Transport
 }
 
 var goVersion = regexp.MustCompile(`\d+\.\d+`)

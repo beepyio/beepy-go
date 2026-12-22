@@ -4,10 +4,15 @@
 package beepy
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -191,6 +196,142 @@ func TestARawPathCannotLeaveTheAPI(t *testing.T) {
 		_, _ = client.Request(t.Context(), http.MethodGet, path, nil)
 		if len(sent) != 1 || sent[0] != defaultBaseURL+path {
 			t.Errorf("%q: got requests to %q, want it sent as it is", path, sent)
+		}
+	}
+}
+
+// A value of bytes would be sent as base64, which nobody who reads the post can use.
+func TestABodyOfBytesIsRefused(t *testing.T) {
+	type logBytes []byte
+	client := clientOf(t, func(w http.ResponseWriter, r *http.Request) {
+		if body, _ := io.ReadAll(r.Body); !strings.Contains(string(body), `{"a":1}`) {
+			t.Errorf("the request %s was sent", body)
+		}
+		io.WriteString(w, `{"id":"x"}`)
+	})
+	text := []byte("a line of a log")
+	ctx := t.Context()
+	for _, body := range []any{text, &text, logBytes(text), []byte{}, []byte(nil)} {
+		for name, err := range map[string]error{
+			"posts.create":         second(client.Posts.Create(ctx, &PostCreate{Title: "x", Body: body})),
+			"asks.create":          second(client.Asks.Create(ctx, &AskCreate{Title: "x", Body: body})),
+			"asks.create_and_wait": second(client.Asks.CreateAndWait(ctx, &AskCreate{Title: "x", Body: body})),
+			"runs.end":             second(client.Runs.End(ctx, "r", &RunEnd{Result: RunResultFailed, Body: body})),
+			"request":              second(client.Request(ctx, http.MethodPost, "/v1/posts", &RawRequest{JSON: body})),
+		} {
+			if _, ok := errors.AsType[*ConfigError](err); !ok {
+				t.Errorf("%s with a %T: got %v, want a ConfigError", name, body, err)
+			}
+		}
+	}
+	raw := json.RawMessage(`{"a":1}`) // bytes that say how they are written as JSON
+	for _, body := range []any{raw, &raw, map[string]int{"a": 1}} {
+		if _, err := client.Posts.Create(ctx, &PostCreate{Title: "x", Body: body}); err != nil {
+			t.Errorf("%T: %v", body, err)
+		}
+		if _, err := client.Request(ctx, http.MethodPost, "/v1/posts", &RawRequest{JSON: body}); err != nil {
+			t.Errorf("%T: %v", body, err)
+		}
+	}
+}
+
+func TestAnOptionOfAnotherCallIsRefused(t *testing.T) {
+	client := clientOf(t, func(http.ResponseWriter, *http.Request) { t.Error("a request was sent") })
+	ctx, limit, key := t.Context(), WithWaitTimeout(time.Minute), WithIdempotencyKey("k")
+	for name, err := range map[string]error{
+		"posts.create with a wait":        second(client.Posts.Create(ctx, &PostCreate{Title: "x"}, limit)),
+		"asks.create with a wait":         second(client.Asks.Create(ctx, &AskCreate{Title: "x"}, key, limit)),
+		"runs.start with a wait":          second(client.Runs.Start(ctx, &RunStart{RunKey: "r"}, limit)),
+		"runs.end with a wait":            second(client.Runs.End(ctx, "r", &RunEnd{}, limit)),
+		"asks.wait_for_answer with a key": second(client.Asks.WaitForAnswer(ctx, "a", key, limit)),
+	} {
+		if _, ok := errors.AsType[*ConfigError](err); !ok {
+			t.Errorf("%s: got %v, want a ConfigError", name, err)
+		}
+	}
+}
+
+func TestANilOptionIsRefused(t *testing.T) {
+	for name, make := range map[string]func() error{
+		"of a client":  func() error { return second(New(testKey, nil)) },
+		"of a webhook": func() error { return second(NewWebhook(testSecret, nil)) },
+		"of a call": func() error {
+			client := clientOf(t, func(http.ResponseWriter, *http.Request) { t.Error("a request was sent") })
+			return second(client.Posts.Create(t.Context(), &PostCreate{Title: "x"}, nil))
+		},
+		"of a wait": func() error {
+			client := clientOf(t, func(http.ResponseWriter, *http.Request) { t.Error("a request was sent") })
+			return second(client.Asks.CreateAndWait(t.Context(), &AskCreate{Title: "x"}, nil))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if caught := recover(); caught != nil {
+					t.Errorf("it panics: %v", caught)
+				}
+			}()
+			if _, ok := errors.AsType[*ConfigError](make()); !ok {
+				t.Error("want a ConfigError")
+			}
+		})
+	}
+}
+
+// Each transport keeps its own connections, so a new one for every client would leave them behind.
+func TestClientsOfThisMachineShareTheirConnections(t *testing.T) {
+	var connections atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, `{"id":"p"}`) }))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			connections.Add(1)
+		}
+	}
+	server.Start()
+	defer server.Close()
+	callers := &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment}}
+	for name, opts := range map[string][]ClientOption{"of the platform": nil, "of the caller": {WithHTTPClient(callers)}} {
+		connections.Store(0)
+		for range 10 {
+			client, err := New(testKey, append([]ClientOption{WithBaseURL(server.URL)}, opts...)...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := client.Posts.Get(t.Context(), "p"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if connections.Load() != 1 {
+			t.Errorf("the transport %s: 10 clients made %d connections, want 1", name, connections.Load())
+		}
+	}
+}
+
+func TestNoErrorHoldsTheKeyOrTheSecret(t *testing.T) {
+	client := clientOf(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		io.WriteString(w, `{"code":"invalid_api_key","title":"No."}`)
+	})
+	ctx := t.Context()
+	for name, err := range map[string]error{
+		"a bad address":          second(New(testKey, WithBaseURL("no address"))),
+		"the key as the address": second(New(testKey, WithBaseURL(testKey))),
+		"the key as a host":      second(New(testKey, WithBaseURL("http://"+testKey))),
+		"the key as a password":  second(New(testKey, WithBaseURL("https://me:"+testKey+"@api.example.invalid"))),
+		"the address as the key": second(New("https://\u00e9"+testKey, WithBaseURL(testKey))),
+		"a bad time limit":       second(New(testKey, WithTimeout(-1))),
+		"the key in the token":   second(New(testKey, WithUserAgent(testKey+"\n"))),
+		"no HTTP client":         second(New(testKey, WithHTTPClient(nil))),
+		"a key the API refuses":  second(client.Key.Get(ctx)),
+		"a bad tolerance":        second(NewWebhook(testSecret, WithTolerance(-1))),
+		"a secret that is none":  second(NewWebhook(testSecret + "!")),
+	} {
+		if err == nil {
+			t.Errorf("%s: no error", name)
+		}
+		for _, format := range []string{"%v", "%+v", "%#v", "%q"} {
+			if text := fmt.Sprintf(format, err); strings.Contains(text, testKey) || strings.Contains(text, testSecret[6:]) {
+				t.Errorf("%s: %s holds the key or the secret", name, format)
+			}
 		}
 	}
 }

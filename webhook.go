@@ -55,7 +55,7 @@ func WithTolerance(tolerance time.Duration) WebhookOption {
 
 // NewWebhook makes a [Webhook] with the signing secret of an endpoint, with or without "whsec_" in front. White space at
 // both ends of the secret is cut. A secret that is empty or not base64 is a [*WebhookError], a tolerance that is not
-// above 0 is a [*ConfigError]. The Webhook is nil then, and refuses every event.
+// above 0 or an option that is nil is a [*ConfigError]. The Webhook is nil then, and refuses every event.
 func NewWebhook(secret string, opts ...WebhookOption) (*Webhook, error) {
 	key, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(strings.TrimSpace(secret), webhookSecretPrefix))
 	if err != nil || len(key) == 0 {
@@ -67,6 +67,9 @@ func NewWebhook(secret string, opts ...WebhookOption) (*Webhook, error) {
 		now:       time.Now,
 	}
 	for _, opt := range opts {
+		if opt == nil {
+			return nil, configError("an option of NewWebhook is nil")
+		}
 		opt(w)
 	}
 	if w.tolerance <= 0 {
@@ -82,7 +85,8 @@ type WebhookEvent struct {
 	// Type says what happened, such as "ask.answered". New types may come at any time.
 	Type      string `json:"type"`
 	Timestamp string `json:"timestamp"` // when it happened
-	// Data is what the event is about, read as [encoding/json.Unmarshal] reads into a map.
+	// Data is what the event is about, read as [encoding/json.Unmarshal] reads into a map, but with each number as an
+	// [encoding/json.Number]: a float64 would change a large one.
 	Data map[string]any `json:"data"`
 	// Ask is the ask in Data, or nil when there is none.
 	Ask *Ask `json:"ask"`
@@ -161,7 +165,7 @@ func readEvent(id string, payload []byte) (*WebhookEvent, error) {
 	}
 	event := &WebhookEvent{ID: id, Type: *eventType}
 	_ = json.Unmarshal(fields["timestamp"], &event.Timestamp)
-	_ = json.Unmarshal(fields["data"], &event.Data)
+	_ = readFree(fields["data"], &event.Data)
 	_ = json.Unmarshal(fields["data"], &data)
 	event.Ask = readPart[Ask](data["ask"])
 	event.Run = readPart[Run](data["run"])

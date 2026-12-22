@@ -7,6 +7,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -222,7 +223,7 @@ func TestOneWebhookServesManyGoroutines(t *testing.T) {
 	for i := range 50 {
 		group.Go(func() {
 			payload := fmt.Sprintf(`{"type":"x","data":{"n":%d}}`, i)
-			if event, err := webhook.Verify([]byte(payload), signedNow(payload)); err != nil || event.Data["n"] != float64(i) {
+			if event, err := webhook.Verify([]byte(payload), signedNow(payload)); err != nil || event.Data["n"] != json.Number(strconv.Itoa(i)) {
 				t.Errorf("got %+v, %v", event, err)
 			}
 		})

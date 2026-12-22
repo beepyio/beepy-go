@@ -73,7 +73,7 @@ var exampleAnswers = map[string]struct {
 		201, `{"id":"r1","status":"running"}`,
 	},
 	"PATCH /v1/runs/r1": {
-		`{"step_index":2,"step_label":"Upload"}`, 204, "",
+		`{"step_index":2,"step_label":"Upload"}`, 202, `{"run_id":"r1","seq":2}`,
 	},
 	"POST /v1/runs/r1/end": {
 		`{"result":"succeeded"}`, 200, `{"id":"r1","status":"succeeded"}`,

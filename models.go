@@ -192,7 +192,8 @@ type PostWriteResult struct {
 	IgnoredTags     []IgnoredTag `json:"ignored_tags"`     // the tags that were dropped
 
 	Extra map[string]json.RawMessage `json:"-"` // the fields this version of the SDK does not know
-	// Replayed says that an earlier call with the same idempotency key wrote the post, and this one wrote nothing.
+	// Replayed says that an earlier call with the same key of yours, given by [WithIdempotencyKey], wrote the post and this
+	// one did nothing new. After a retry it can also be an earlier try of this call. Without a key of yours it is false.
 	Replayed bool `json:"-"`
 }
 
@@ -241,7 +242,7 @@ type Ask struct {
 	Text               *string        `json:"text"`                 // the text under the title
 	Questions          []AskQuestion  `json:"questions"`            // 1 to 4 questions, answered together
 	Ref                *string        `json:"ref"`                  // your own ID, as you sent it
-	Metadata           map[string]any `json:"metadata"`             // your own data, as you sent it
+	Metadata           map[string]any `json:"metadata"`             // your own data, as you sent it; a number is a json.Number
 	Tags               []string       `json:"tags"`                 // the tags of its post
 	Tone               Tone           `json:"tone"`                 // the tone of its post
 	IgnoredTags        []IgnoredTag   `json:"ignored_tags"`         // the tags that were dropped, only from Create
@@ -256,7 +257,8 @@ type Ask struct {
 	RetryAfterS        *int           `json:"retry_after_s"`        // while pending: seconds until the next wait call
 
 	Extra map[string]json.RawMessage `json:"-"` // the fields this version of the SDK does not know
-	// Replayed says that an earlier call with the same idempotency key made the ask, and this one made nothing.
+	// Replayed says that an earlier call with the same key of yours, given by [WithIdempotencyKey], made the ask and this
+	// one did nothing new. After a retry it can also be an earlier try of this call. Without a key of yours it is false.
 	Replayed bool `json:"-"`
 }
 
@@ -265,7 +267,8 @@ type WaitResult struct {
 	Ask Ask     `json:"ask"` // as it was when the wait ended
 	End WaitEnd `json:"end"` // how the wait ended
 
-	// Replayed says that an earlier call with the same idempotency key made the ask, and this one made nothing.
+	// Replayed says that an earlier call with the same key of yours, given by [WithIdempotencyKey], made the ask and this
+	// one did nothing new. After a retry it can also be an earlier try of this call. Without a key of yours it is false.
 	Replayed bool `json:"-"`
 }
 
@@ -336,7 +339,9 @@ type Run struct {
 	EndedAt      *string   `json:"ended_at"`       // when it ended
 
 	Extra map[string]json.RawMessage `json:"-"` // the fields this version of the SDK does not know
-	// Replayed says that the run was already there, and this call started or ended nothing.
+	// Replayed says that this call did nothing new: a run with the same run key was running already, or an earlier call
+	// with the same key of yours, given by [WithIdempotencyKey], started or ended this one. After a retry with a key of
+	// yours it can also be an earlier try of this call.
 	Replayed bool `json:"-"`
 }
 

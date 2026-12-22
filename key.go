@@ -19,7 +19,7 @@ func (s *KeyService) Get(ctx context.Context) (*KeyInfo, error) {
 
 // Revoke ends the API key of the client for good. Every later call with it fails.
 func (s *KeyService) Revoke(ctx context.Context) error {
-	_, try, err := s.core.send(ctx, call{method: http.MethodPost, path: "/v1/key/revoke"})
+	_, try, err := s.core.send(ctx, call{method: http.MethodPost, path: "/v1/key/revoke", status: http.StatusNoContent})
 	if e, ok := errors.AsType[*APIError](err); ok && try > 1 && e.Status == http.StatusUnauthorized && e.Code == codeInvalidAPIKey {
 		return nil // an earlier try revoked the key, and its answer was lost
 	}

@@ -9,7 +9,7 @@ import (
 )
 
 // RunsService reports the progress of runs. It is the field Runs of a [Client]. Its methods take the ID of a run or
-// its run key.
+// its run key. A key that reaches several channels cannot use the run key; there only the ID works.
 type RunsService struct{ core *core }
 
 // Start starts a run. When a run with the same run key is running already, it returns that one, with Replayed true. It
@@ -44,7 +44,7 @@ func (s *RunsService) Update(ctx context.Context, run string, update *RunUpdate)
 	if err != nil {
 		return err
 	}
-	_, _, err = s.core.send(ctx, call{method: http.MethodPatch, path: path, body: update})
+	_, _, err = s.core.send(ctx, call{method: http.MethodPatch, path: path, body: update, status: http.StatusAccepted})
 	return err
 }
 
@@ -58,6 +58,9 @@ func (s *RunsService) End(ctx context.Context, run string, end *RunEnd, opts ...
 	if end == nil {
 		return nil, configError("the end of the run is nil")
 	}
+	if err := checkNoBytes("RunEnd.Body", end.Body); err != nil {
+		return nil, err
+	}
 	path, err := runPath(run, "/end")
 	if err != nil {
 		return nil, err
@@ -68,19 +71,19 @@ func (s *RunsService) End(ctx context.Context, run string, end *RunEnd, opts ...
 
 // write makes a call with an idempotency key. It also returns the HTTP status.
 func (s *RunsService) write(ctx context.Context, path string, body any, opts []CallOption) (*Run, int, error) {
-	key, err := idempotencyKeyOf(opts)
+	key, err := optionsOfWrite(opts)
 	if err != nil {
 		return nil, 0, err
 	}
-	got, _, err := s.core.send(ctx, call{method: http.MethodPost, path: path, body: body, idempotencyKey: key})
+	got, _, err := s.core.send(ctx, call{method: http.MethodPost, path: path, body: body, idempotencyKey: key.text})
 	if err != nil {
 		return nil, 0, err
 	}
-	run, err := read[Run](got)
+	run, err := readWritten[Run](got)
 	if err != nil {
 		return nil, 0, err
 	}
-	run.Replayed = got.isReplayed()
+	run.Replayed = got.isReplayed(key)
 	return run, got.status, nil
 }
 

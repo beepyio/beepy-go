@@ -24,7 +24,8 @@ type PostCreate struct {
 	CollapseKey string          `json:"collapse_key,omitzero"` // a later post with the same key updates this one
 	// ExpiresIn is in seconds.
 	ExpiresIn int `json:"expires_in,omitzero"`
-	// Body is a text, or a value that is sent as JSON.
+	// Body is a text, or a value that is sent as JSON. A []byte is refused, because it would arrive as base64: use
+	// string(b) for a text and json.RawMessage(b) for JSON.
 	Body     any      `json:"body,omitzero"`
 	BodyType BodyType `json:"body_type,omitzero"` // left out, the API works it out from the body
 	Language string   `json:"language,omitzero"`  // of the code, only with BodyTypeCode
@@ -87,7 +88,8 @@ type AskCreate struct {
 	Event              string         `json:"event,omitzero"`                // your label, such as "deploy.finished"
 	Tags               []string       `json:"tags,omitzero"`                 // up to 5 short labels
 	Tone               Tone           `json:"tone,omitzero"`                 // its meaning, shown as a color
-	// Body is a text, or a value that is sent as JSON.
+	// Body is a text, or a value that is sent as JSON. A []byte is refused, because it would arrive as base64: use
+	// string(b) for a text and json.RawMessage(b) for JSON.
 	Body     any      `json:"body,omitzero"`
 	BodyType BodyType `json:"body_type,omitzero"` // left out, the API works it out from the body
 	Language string   `json:"language,omitzero"`  // of the code, only with BodyTypeCode
@@ -152,7 +154,8 @@ type RunEnd struct {
 	Result RunResult `json:"result,omitzero"` // required
 	Text   string    `json:"text,omitzero"`   // the text of the end
 	URL    string    `json:"url,omitzero"`    // the main link, https only
-	// Body is a text, or a value that is sent as JSON.
+	// Body is a text, or a value that is sent as JSON. A []byte is refused, because it would arrive as base64: use
+	// string(b) for a text and json.RawMessage(b) for JSON.
 	Body     any      `json:"body,omitzero"`
 	BodyType BodyType `json:"body_type,omitzero"` // left out, the API works it out from the body
 	Language string   `json:"language,omitzero"`  // of the code, only with BodyTypeCode
@@ -180,7 +183,8 @@ func (p *ChannelListParams) query() url.Values {
 // RawRequest is what [Client.Request] sends besides the method and the path.
 type RawRequest struct {
 	Query url.Values // put behind the path
-	// JSON is a value that is sent as the JSON body; nil means no body.
+	// JSON is a value that is sent as the JSON body; nil means no body. JSON that is written already goes in as a
+	// json.RawMessage; a []byte is refused.
 	JSON any
 	// IdempotencyKey also makes the SDK try a POST, PUT or PATCH again when another try can help.
 	IdempotencyKey string
