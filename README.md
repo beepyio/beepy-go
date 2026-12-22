@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/beepy-go-lockup-color-on-dark.svg">
-    <img alt="beepy. and the Go logo" src=".github/assets/beepy-go-lockup-color-on-light.svg" width="360">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/beepyio/beepy-go/main/.github/assets/beepy-go-banner-dark.svg">
+    <img alt="beepy. and the Go logo, then the command go get github.com/beepyio/beepy-go" src="https://raw.githubusercontent.com/beepyio/beepy-go/main/.github/assets/beepy-go-banner-light.svg" width="560">
   </picture>
 </p>
 
@@ -10,12 +10,118 @@
   Send posts and asks to yourself and your team in the Beepy mobile app.
 </p>
 
+<!-- NOT RELEASED YET. At 0.1.0: delete from this line to the line "AT 0.1.0:", both included, and the closing mark after the links. -->
+<p align="center">
+  <a href="https://github.com/beepyio/beepy-go/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-545B65?style=flat-square&labelColor=13253D"></a>
+</p>
+
+<p align="center">
+  <a href="https://docs.beepy.io/api">API reference</a> ·
+  <a href="https://app.beepy.io">Web dashboard</a> ·
+  <a href="https://beepy.io/support">Support</a>
+</p>
+
 > **Not released yet.** The Beepy SDK for Go is in development and there is no package to install. Until then, use the
 > [Beepy API](https://docs.beepy.io/api) directly.
 
-## Docs and help
+<!-- AT 0.1.0:
+<p align="center">
+  <a href="https://pkg.go.dev/github.com/beepyio/beepy-go"><img alt="go version" src="https://img.shields.io/github/v/tag/beepyio/beepy-go?label=go&color=264D83&style=flat-square&labelColor=13253D"></a>
+  <a href="https://github.com/beepyio/beepy-go/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/beepyio/beepy-go/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/beepyio/beepy-go/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-545B65?style=flat-square&labelColor=13253D"></a>
+</p>
 
-- **Docs:** [API reference](https://docs.beepy.io/api)
-- **Help:** [Beepy support](https://beepy.io/support) for your account or delivery.
-- **Security:** report problems privately, as [`SECURITY.md`](SECURITY.md) describes.
-- **License:** [MIT](LICENSE). The Go logo is a trademark of Google. Not affiliated with Beepy.
+<p align="center">
+  <a href="https://docs.beepy.io/sdks/go">Docs</a> ·
+  <a href="https://docs.beepy.io/api">API reference</a> ·
+  <a href="https://app.beepy.io">Web dashboard</a> ·
+  <a href="https://beepy.io/support">Support</a>
+</p>
+-->
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/beepyio/beepy-go/main/.github/assets/beepy-sdk-ask-story-dark.png">
+    <img alt="An ask in Beepy: Ship v2.4.1 to production? Approve: approved by Dana Whitfield after 42s, the deploy runs. Deny: denied by Dana Whitfield after 1m 5s, nothing is deployed." src="https://raw.githubusercontent.com/beepyio/beepy-go/main/.github/assets/beepy-sdk-ask-story-light.png" width="584">
+  </picture>
+</p>
+
+## Install
+
+```sh
+go get github.com/beepyio/beepy-go
+```
+
+You need Go 1.26 or newer and the **Beepy mobile app** on your phone.
+
+## API key
+
+Make a key in the [web dashboard](https://app.beepy.io), in the channel's settings under **Credentials**. Keep it in the environment variable `BEEPY_API_KEY`, never in code.
+
+```go
+client, err := beepy.NewFromEnv()
+```
+
+## First post
+
+```go
+post, err := client.Posts.Create(ctx, &beepy.PostCreate{Title: "Deploy finished", Text: "api v2.4.1 is live"})
+```
+
+It reaches your Beepy workspace, not your own app's users. A key for several channels also needs the channel's ID.
+
+## Ask and wait for the answer
+
+```go
+result, err := client.Asks.CreateAndWait(ctx, &beepy.AskCreate{
+	Title: "Ship v2.4.1 to production?", Kind: "deploy", ExpiresIn: 600,
+	Questions: []beepy.AskQuestion{{Key: "confirm", Options: []beepy.AskOption{
+		{Key: "approve", Label: "Approve", Recommended: true},
+		{Key: "deny", Label: "Deny"},
+	}}},
+}, beepy.WithWaitTimeout(10*time.Minute))
+if err == nil && result.Approved() { /* deploy */ }
+```
+
+`Approved()` is true only for **Approve**. Deny, no answer, an expired or canceled ask: all false.
+
+## Report a run
+
+Report a job's progress, from start to end.
+
+```go
+run, err := client.Runs.Start(ctx, &beepy.RunStart{RunKey: "backup:2026-12-22", Title: "Nightly backup", StepCount: 3})
+err = client.Runs.Update(ctx, run.ID, &beepy.RunUpdate{StepIndex: 2, StepLabel: "Upload"})
+run, err = client.Runs.End(ctx, run.ID, &beepy.RunEnd{Result: beepy.RunResultSucceeded})
+```
+
+## Check a webhook signature
+
+Beepy signs every webhook event. Check the raw body before you parse it.
+
+```go
+wh, err := beepy.NewWebhook(os.Getenv("BEEPY_WEBHOOK_SECRET"))
+event, err := wh.Verify(rawBody, r.Header)  // *beepy.WebhookError
+```
+
+## Errors and retries
+
+Calls are tried up to 3 times with the same idempotency key when another try can help. A quota and other `4xx` errors come back at once.
+
+```go
+post, err := client.Posts.Create(ctx, &beepy.PostCreate{Title: "Deploy finished"})
+var apiErr *beepy.APIError
+if errors.As(err, &apiErr) && apiErr.Code == "validation_failed" {
+	fmt.Println(apiErr.Problem.Errors)
+}
+```
+
+## Versions and support
+
+Go 1.26 and 1.27. An old version is dropped only in a minor release. While the version starts with 0, a minor release may also change a name; the changelog says when.
+
+- **Docs:** [Go](https://docs.beepy.io/sdks/go) · [API reference](https://docs.beepy.io/api) · [Webhooks](https://docs.beepy.io/api/webhooks)
+- **Help:** [Beepy support](https://beepy.io/support) for your account or delivery; [issues](https://github.com/beepyio/beepy-go/issues) for a bug in this SDK.
+- **Security:** report problems privately, as [`SECURITY.md`](https://github.com/beepyio/beepy-go/blob/main/SECURITY.md) describes.
+- **Privacy and terms:** [Privacy Policy](https://beepy.io/privacy) · [Terms of Service](https://beepy.io/terms)
+- **License:** [MIT](https://github.com/beepyio/beepy-go/blob/main/LICENSE). The Beepy name and logos are trademarks of Joystery Ltd and are not covered by it. The Go logo is a trademark of Google. Not affiliated with Beepy.
