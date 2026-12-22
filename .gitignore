@@ -7,3 +7,5 @@ coverage.txt
 !.env.example
 *.log
 .DS_Store
+/.kit/
+/package/
