@@ -91,13 +91,16 @@ Report a job's progress, from start to end.
 
 ```go
 run, err := client.Runs.Start(ctx, &beepy.RunStart{RunKey: "backup:2026-12-22", Title: "Nightly backup", StepCount: 3})
+if err != nil {
+	return err
+}
 err = client.Runs.Update(ctx, run.ID, &beepy.RunUpdate{StepIndex: 2, StepLabel: "Upload"})
 run, err = client.Runs.End(ctx, run.ID, &beepy.RunEnd{Result: beepy.RunResultSucceeded})
 ```
 
 ## Check a webhook signature
 
-Beepy signs every webhook event. Check the raw body before you parse it.
+Beepy signs every webhook event. Check the raw body before you parse it. An event can arrive more than once: skip a `webhook-id` you have already handled.
 
 ```go
 wh, err := beepy.NewWebhook(os.Getenv("BEEPY_WEBHOOK_SECRET"))
@@ -111,7 +114,7 @@ Calls are tried up to 3 times with the same idempotency key when another try can
 ```go
 post, err := client.Posts.Create(ctx, &beepy.PostCreate{Title: "Deploy finished"})
 var apiErr *beepy.APIError
-if errors.As(err, &apiErr) && apiErr.Code == "validation_failed" {
+if errors.As(err, &apiErr) && apiErr.Code == "validation_failed" && apiErr.Problem != nil {
 	fmt.Println(apiErr.Problem.Errors)
 }
 ```

@@ -75,14 +75,22 @@ func ExampleRunsService_Start() {
 		log.Fatal(err)
 	}
 
-	run, err := client.Runs.Start(ctx, &beepy.RunStart{RunKey: "backup:2026-12-22", Title: "Nightly backup", StepCount: 3})
-	err = client.Runs.Update(ctx, run.ID, &beepy.RunUpdate{StepIndex: 2, StepLabel: "Upload"})
-	run, err = client.Runs.End(ctx, run.ID, &beepy.RunEnd{Result: beepy.RunResultSucceeded})
+	backup := func() error {
+		run, err := client.Runs.Start(ctx, &beepy.RunStart{RunKey: "backup:2026-12-22", Title: "Nightly backup", StepCount: 3})
+		if err != nil {
+			return err
+		}
+		err = client.Runs.Update(ctx, run.ID, &beepy.RunUpdate{StepIndex: 2, StepLabel: "Upload"})
+		run, err = client.Runs.End(ctx, run.ID, &beepy.RunEnd{Result: beepy.RunResultSucceeded})
 
-	if err != nil {
+		if err == nil {
+			fmt.Println(run.Status)
+		}
+		return err
+	}
+	if err := backup(); err != nil {
 		log.Fatal(err)
 	}
-	fmt.Println(run.Status)
 	// Output: succeeded
 }
 
@@ -117,7 +125,7 @@ func ExampleAPIError() {
 
 	post, err := client.Posts.Create(ctx, &beepy.PostCreate{Title: "Deploy finished"})
 	var apiErr *beepy.APIError
-	if errors.As(err, &apiErr) && apiErr.Code == "validation_failed" {
+	if errors.As(err, &apiErr) && apiErr.Code == "validation_failed" && apiErr.Problem != nil {
 		fmt.Println(apiErr.Problem.Errors)
 	}
 
