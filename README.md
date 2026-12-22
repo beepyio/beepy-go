@@ -52,11 +52,15 @@
 go get github.com/beepyio/beepy-go
 ```
 
-You need Go 1.26 or newer and the **Beepy mobile app** on your phone.
+You need Go 1.26 or newer and the **Beepy mobile app** on your phone. In a new folder, run `go mod init` with a name for your module first.
 
 ## API key
 
-Make a key in the [web dashboard](https://app.beepy.io), in the channel's settings under **Credentials**. Keep it in the environment variable `BEEPY_API_KEY`, never in code.
+Make a key in the [web dashboard](https://app.beepy.io), in the channel's settings under **Credentials**. Keep it in the environment variable `BEEPY_API_KEY`, never in code. To send an ask and wait for its answer, the key needs the permissions `asks:write` and `own:read`.
+
+```go
+import beepy "github.com/beepyio/beepy-go"
+```
 
 ```go
 client, err := beepy.NewFromEnv()
@@ -68,7 +72,7 @@ client, err := beepy.NewFromEnv()
 post, err := client.Posts.Create(ctx, &beepy.PostCreate{Title: "Deploy finished", Text: "api v2.4.1 is live"})
 ```
 
-It reaches your Beepy workspace, not your own app's users. A key for several channels also needs the channel's ID.
+`ctx` is the `context.Context` of your program, such as `context.Background()`. The post reaches your Beepy workspace, not your own app's users. A key for several channels also needs the channel's ID.
 
 ## Ask and wait for the answer
 
@@ -83,11 +87,11 @@ result, err := client.Asks.CreateAndWait(ctx, &beepy.AskCreate{
 if err == nil && result.Approved() { /* deploy */ }
 ```
 
-`Approved()` is true only for **Approve**. Deny, no answer, an expired or canceled ask: all false.
+`Approved()` is true only for **Approve**. Deny, no answer, an expired or canceled ask: all false. A stand-in's answer and a test key's answer count too: check `AnsweredAs` and `Source` in `result.Ask.Answer` when they must not.
 
 ## Report a run
 
-Report a job's progress, from start to end.
+Report a job's progress, from start to end. Use the run's ID, as here: a key for several channels cannot use the `RunKey` in its place.
 
 ```go
 run, err := client.Runs.Start(ctx, &beepy.RunStart{RunKey: "backup:2026-12-22", Title: "Nightly backup", StepCount: 3})
@@ -100,7 +104,7 @@ run, err = client.Runs.End(ctx, run.ID, &beepy.RunEnd{Result: beepy.RunResultSuc
 
 ## Check a webhook signature
 
-Beepy signs every webhook event. Check the raw body before you parse it. An event can arrive more than once: skip a `webhook-id` you have already handled.
+Beepy signs every webhook event. Check the raw body before you parse it. An event can arrive more than once: skip a `webhook-id` you have already handled. In an HTTP handler, `rawBody` is what `io.ReadAll(r.Body)` returns.
 
 ```go
 wh, err := beepy.NewWebhook(os.Getenv("BEEPY_WEBHOOK_SECRET"))
@@ -109,7 +113,7 @@ event, err := wh.Verify(rawBody, r.Header)  // *beepy.WebhookError
 
 ## Errors and retries
 
-Calls are tried up to 3 times with the same idempotency key when another try can help. A quota and other `4xx` errors come back at once.
+Calls are tried up to 3 times with the same idempotency key when another try can help. A quota and other `4xx` errors come back at once. When no answer came, the error is a `*beepy.NetworkError`.
 
 ```go
 post, err := client.Posts.Create(ctx, &beepy.PostCreate{Title: "Deploy finished"})
