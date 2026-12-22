@@ -16,7 +16,7 @@ type Hooks struct {
 	Now   func() time.Time
 }
 
-// Install replaces the hooks of a *beepy.Client. Package beepy sets it, because this package cannot import it.
+// Install replaces the hooks of a *beepy.Client, or the clock of a *beepy.Webhook. Package beepy sets it, because this package cannot import it.
 var Install func(target any, h Hooks)
 
 // ReadAsk reads a *beepy.Ask the way the SDK reads an answer of the API. Package beepy sets it, as it does Install.

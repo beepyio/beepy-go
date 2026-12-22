@@ -53,6 +53,16 @@ type ConfigError struct {
 // Error names the option or the argument.
 func (e *ConfigError) Error() string { return e.message }
 
+// WebhookError says that a webhook check failed.
+type WebhookError struct {
+	// Reason is one of "missing_header", "bad_timestamp", "timestamp_out_of_tolerance", "no_matching_signature",
+	// "bad_secret" and "bad_payload".
+	Reason string
+}
+
+// Error names the reason.
+func (e *WebhookError) Error() string { return "the webhook check failed: " + e.Reason }
+
 func configError(message string) error { return &ConfigError{message} }
 
 // reasonOf puts a failed exchange in a few words. Only texts known to hold no part of a request or an answer pass:

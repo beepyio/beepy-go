@@ -46,6 +46,7 @@ const WaitEndExpired WaitEnd = "expired"
 const WaitEndOpen WaitEnd = "open"
 func New(apiKey string, opts ...ClientOption) (*Client, error)
 func NewFromEnv(opts ...ClientOption) (*Client, error)
+func NewWebhook(secret string, opts ...WebhookOption) (*Webhook, error)
 func Ptr[T any](value T) *T
 func WithBaseURL(address string) ClientOption
 func WithHTTPClient(client *net/http.Client) ClientOption
@@ -53,6 +54,7 @@ func WithIdempotencyKey(key string) CallOption
 func WithMaxTries(tries int) ClientOption
 func WithOnRetry(hear func(err error, wait time.Duration, nextTry int)) ClientOption
 func WithTimeout(limit time.Duration) ClientOption
+func WithTolerance(tolerance time.Duration) WebhookOption
 func WithUserAgent(product string) ClientOption
 func WithWaitTimeout(limit time.Duration) CallOption
 method (*APIError) Error() string
@@ -84,6 +86,8 @@ method (*RunsService) Start(ctx context.Context, run *RunStart, opts ...CallOpti
 method (*RunsService) Update(ctx context.Context, run string, update *RunUpdate) error
 method (*WaitResult) Approved() bool
 method (*WaitResult) ApprovedWith(question string, option string) bool
+method (*Webhook) Verify(payload []byte, headers net/http.Header) (*WebhookEvent, error)
+method (*WebhookError) Error() string
 type APIError struct
 type APIError struct, Code string
 type APIError struct, Problem *Problem
@@ -452,3 +456,14 @@ type WaitResult struct
 type WaitResult struct, Ask Ask
 type WaitResult struct, End WaitEnd
 type WaitResult struct, Replayed bool
+type Webhook struct
+type WebhookError struct
+type WebhookError struct, Reason string
+type WebhookEvent struct
+type WebhookEvent struct, Ask *Ask
+type WebhookEvent struct, Data map[string]any
+type WebhookEvent struct, ID string
+type WebhookEvent struct, Run *Run
+type WebhookEvent struct, Timestamp string
+type WebhookEvent struct, Type string
+type WebhookOption func(*Webhook)

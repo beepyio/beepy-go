@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Joystery Ltd
 
 // Package beepy sends posts and asks to the Beepy mobile app and reports the progress of runs.
+// It also checks the signature of the webhook events that Beepy sends; see [Webhook].
 //
 // Make a [Client] with [New] or [NewFromEnv] and keep it: it may be used by several goroutines at the same time and
 // needs no closing. A call is tried again when another try can help, always with the same idempotency key.
@@ -11,6 +12,7 @@
 //   - [*APIError]: the API answered with an error. Its Code says which.
 //   - [*NetworkError]: there was no HTTP answer.
 //   - [*ConfigError]: an option or an argument is wrong; nothing was sent.
+//   - [*WebhookError]: the check of a webhook event failed. Only [NewWebhook] and [Webhook.Verify] return it.
 //
 // When the context of a call ends, the call stops at once and returns the error of the context.
 //
@@ -41,11 +43,11 @@ const (
 
 // Client calls the Beepy API with one API key.
 type Client struct {
-	Key      *KeyService
-	Posts    *PostsService
-	Asks     *AsksService
-	Runs     *RunsService
-	Channels *ChannelsService
+	Key      *KeyService      // the API key itself
+	Posts    *PostsService    // posts
+	Asks     *AsksService     // asks and their answers
+	Runs     *RunsService     // the progress of jobs
+	Channels *ChannelsService // the channels the key can reach
 
 	core *core
 }
@@ -66,7 +68,12 @@ type core struct {
 
 func init() {
 	hooks.Install = func(target any, h hooks.Hooks) {
-		target.(*Client).core.hooks = h
+		switch target := target.(type) {
+		case *Client:
+			target.core.hooks = h
+		case *Webhook:
+			target.now = h.Now
+		}
 	}
 	hooks.ReadAsk = func(data []byte) (any, error) {
 		ask := new(Ask)
@@ -140,10 +147,8 @@ func checkedKey(apiKey string) (string, error) {
 	if key == "" {
 		return "", configError("the API key is empty")
 	}
-	for i := range len(key) {
-		if key[i] < 0x21 || key[i] > 0x7E {
-			return "", configError("the API key holds a character that is not visible ASCII")
-		}
+	if !isVisibleASCII(key) {
+		return "", configError("the API key holds a character that is not visible ASCII")
 	}
 	return key, nil
 }
@@ -177,6 +182,10 @@ func userAgent(product, runtimeVersion string) string {
 		language = "0.0"
 	}
 	return strings.TrimSpace(product + " beepy-sdk-go/" + Version + " go/" + language)
+}
+
+func isVisibleASCII(text string) bool {
+	return !strings.ContainsFunc(text, func(r rune) bool { return r < 0x21 || r > 0x7E })
 }
 
 // isHeaderText says whether a header can carry the text.

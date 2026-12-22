@@ -65,6 +65,13 @@ type args struct {
 	} `json:"result"`
 	Question *string `json:"question"`
 	Option   *string `json:"option"`
+
+	Secret     string            `json:"secret"`
+	ToleranceS *float64          `json:"tolerance_s"`
+	Headers    map[string]string `json:"headers"`
+	Payload    string            `json:"payload"`
+
+	hooks hooks.Hooks // of the call, for what is no client
 }
 
 func (a args) options() []beepy.CallOption {
@@ -135,7 +142,8 @@ var ops = map[string]func(context.Context, *beepy.Client, args) (any, error){
 		}
 		return c.Request(ctx, a.Method, a.Path, raw)
 	},
-	"approved": func(_ context.Context, _ *beepy.Client, a args) (any, error) { return approved(a), nil },
+	"webhook.verify": func(_ context.Context, _ *beepy.Client, a args) (any, error) { return verify(a) },
+	"approved":       func(_ context.Context, _ *beepy.Client, a args) (any, error) { return approved(a), nil },
 }
 
 // queryOf gives a query its type, with every value as it is written in the line.
@@ -152,6 +160,23 @@ func queryOf(data json.RawMessage) url.Values {
 		query.Set(name, text)
 	}
 	return query
+}
+
+func verify(a args) (any, error) {
+	var options []beepy.WebhookOption
+	if a.ToleranceS != nil {
+		options = append(options, beepy.WithTolerance(seconds(*a.ToleranceS)))
+	}
+	webhook, err := beepy.NewWebhook(a.Secret, options...)
+	if err != nil {
+		return nil, err
+	}
+	hooks.Install(webhook, a.hooks)
+	headers := http.Header{}
+	for name, value := range a.Headers {
+		headers[name] = []string{value} // not Set, which would tidy the name
+	}
+	return webhook.Verify([]byte(a.Payload), headers)
 }
 
 func approved(a args) bool {
@@ -257,7 +282,8 @@ func run(m message, onRetry func(error, time.Duration, int)) (result any, err er
 	if err != nil {
 		return nil, err
 	}
-	hooks.Install(client, kitHooks(m))
+	a.hooks = kitHooks(m)
+	hooks.Install(client, a.hooks)
 	return op(context.Background(), client, a)
 }
 
@@ -311,6 +337,7 @@ func errorObject(err error) (object, []string) {
 	var api *beepy.APIError
 	var network *beepy.NetworkError
 	var config *beepy.ConfigError
+	var webhook *beepy.WebhookError
 	e := object{"message": err.Error()}
 	switch {
 	case errors.As(err, &api):
@@ -322,6 +349,8 @@ func errorObject(err error) (object, []string) {
 		e["type"], e["url"], e["reason"] = "network", network.URL, network.Reason
 	case errors.As(err, &config):
 		e["type"] = "config"
+	case errors.As(err, &webhook):
+		e["type"], e["reason"] = "webhook", webhook.Reason
 	default:
 		e["type"] = "driver"
 	}
