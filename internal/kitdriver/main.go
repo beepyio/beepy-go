@@ -15,6 +15,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/url"
 	"os"
 	"reflect"
 	"slices"
@@ -53,14 +54,31 @@ type args struct {
 	Body           json.RawMessage `json:"body"`
 	Query          json.RawMessage `json:"query"`
 	IdempotencyKey *string         `json:"idempotency_key"`
+	TimeoutS       *float64        `json:"timeout_s"`
+	Method         string          `json:"method"`
+	Path           string          `json:"path"`
+	JSON           any             `json:"json"`
+	Ask            json.RawMessage `json:"ask"`
+	Result         *struct {
+		Ask json.RawMessage `json:"ask"`
+		End beepy.WaitEnd   `json:"end"`
+	} `json:"result"`
+	Question *string `json:"question"`
+	Option   *string `json:"option"`
 }
 
 func (a args) options() []beepy.CallOption {
-	if a.IdempotencyKey == nil {
-		return nil
+	var options []beepy.CallOption
+	if a.IdempotencyKey != nil {
+		options = append(options, beepy.WithIdempotencyKey(*a.IdempotencyKey))
 	}
-	return []beepy.CallOption{beepy.WithIdempotencyKey(*a.IdempotencyKey)}
+	if a.TimeoutS != nil {
+		options = append(options, beepy.WithWaitTimeout(seconds(*a.TimeoutS)))
+	}
+	return options
 }
+
+func seconds(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }
 
 var ops = map[string]func(context.Context, *beepy.Client, args) (any, error){
 	"key.get":    func(ctx context.Context, c *beepy.Client, _ args) (any, error) { return c.Key.Get(ctx) },
@@ -76,15 +94,88 @@ var ops = map[string]func(context.Context, *beepy.Client, args) (any, error){
 	"posts.retract": func(ctx context.Context, c *beepy.Client, a args) (any, error) {
 		return nil, c.Posts.Retract(ctx, a.PostID)
 	},
+	"asks.create": func(ctx context.Context, c *beepy.Client, a args) (any, error) {
+		return c.Asks.Create(ctx, as[beepy.AskCreate](a.Body), a.options()...)
+	},
+	"asks.list": func(ctx context.Context, c *beepy.Client, a args) (any, error) {
+		return c.Asks.List(ctx, as[beepy.AskListParams](a.Query))
+	},
+	"asks.wait": func(ctx context.Context, c *beepy.Client, a args) (any, error) { return c.Asks.Wait(ctx, a.AskID) },
+	"asks.wait_for_answer": func(ctx context.Context, c *beepy.Client, a args) (any, error) {
+		return c.Asks.WaitForAnswer(ctx, a.AskID, a.options()...)
+	},
+	"asks.create_and_wait": func(ctx context.Context, c *beepy.Client, a args) (any, error) {
+		return c.Asks.CreateAndWait(ctx, as[beepy.AskCreate](a.Body), a.options()...)
+	},
 	"asks.get":    func(ctx context.Context, c *beepy.Client, a args) (any, error) { return c.Asks.Get(ctx, a.AskID) },
 	"asks.cancel": func(ctx context.Context, c *beepy.Client, a args) (any, error) { return c.Asks.Cancel(ctx, a.AskID) },
-	"runs.get":    func(ctx context.Context, c *beepy.Client, a args) (any, error) { return c.Runs.Get(ctx, a.Run) },
+	"runs.start": func(ctx context.Context, c *beepy.Client, a args) (any, error) {
+		return c.Runs.Start(ctx, as[beepy.RunStart](a.Body), a.options()...)
+	},
+	"runs.update": func(ctx context.Context, c *beepy.Client, a args) (any, error) {
+		return nil, c.Runs.Update(ctx, a.Run, as[beepy.RunUpdate](a.Body))
+	},
+	"runs.end": func(ctx context.Context, c *beepy.Client, a args) (any, error) {
+		return c.Runs.End(ctx, a.Run, as[beepy.RunEnd](a.Body), a.options()...)
+	},
+	"runs.get": func(ctx context.Context, c *beepy.Client, a args) (any, error) { return c.Runs.Get(ctx, a.Run) },
 	"runs.heartbeat": func(ctx context.Context, c *beepy.Client, a args) (any, error) {
 		return nil, c.Runs.Heartbeat(ctx, a.Run)
+	},
+	"channels.list": func(ctx context.Context, c *beepy.Client, a args) (any, error) {
+		return c.Channels.List(ctx, as[beepy.ChannelListParams](a.Query))
 	},
 	"channels.get": func(ctx context.Context, c *beepy.Client, a args) (any, error) {
 		return c.Channels.Get(ctx, a.ChannelID)
 	},
+	"request": func(ctx context.Context, c *beepy.Client, a args) (any, error) {
+		raw := &beepy.RawRequest{Query: queryOf(a.Query), JSON: a.JSON}
+		if a.IdempotencyKey != nil {
+			raw.IdempotencyKey = *a.IdempotencyKey
+		}
+		return c.Request(ctx, a.Method, a.Path, raw)
+	},
+	"approved": func(_ context.Context, _ *beepy.Client, a args) (any, error) { return approved(a), nil },
+}
+
+// queryOf gives a query its type, with every value as it is written in the line.
+func queryOf(data json.RawMessage) url.Values {
+	query := url.Values{}
+	if data == nil {
+		return query
+	}
+	for name, value := range *as[map[string]json.RawMessage](data) {
+		text := string(value)
+		if value[0] == '"' {
+			text = *as[string](value)
+		}
+		query.Set(name, text)
+	}
+	return query
+}
+
+func approved(a args) bool {
+	var from interface {
+		Approved() bool
+		ApprovedWith(question, option string) bool
+	}
+	if a.Result != nil {
+		from = &beepy.WaitResult{Ask: *readAsk(a.Result.Ask), End: a.Result.End}
+	} else {
+		from = readAsk(a.Ask)
+	}
+	if a.Question == nil && a.Option == nil {
+		return from.Approved()
+	}
+	return from.ApprovedWith(*a.Question, *a.Option)
+}
+
+func readAsk(data json.RawMessage) *beepy.Ask {
+	ask, err := hooks.ReadAsk(data)
+	if err != nil {
+		panic(err)
+	}
+	return ask.(*beepy.Ask)
 }
 
 // fault is a fault of the driver itself, never one of the SDK.
@@ -154,7 +245,7 @@ func run(m message, onRetry func(error, time.Duration, int)) (result any, err er
 	}
 	options := []beepy.ClientOption{beepy.WithBaseURL(m.BaseURL), beepy.WithOnRetry(onRetry)}
 	if s := m.Client.TimeoutS; s != nil {
-		options = append(options, beepy.WithTimeout(time.Duration(*s*float64(time.Second))))
+		options = append(options, beepy.WithTimeout(seconds(*s)))
 	}
 	if n := m.Client.MaxTries; n != nil {
 		options = append(options, beepy.WithMaxTries(*n))
@@ -238,6 +329,9 @@ func errorObject(err error) (object, []string) {
 }
 
 func extraKeys(value any) []string {
+	if result, ok := value.(*beepy.WaitResult); ok && result != nil {
+		value = result.Ask
+	}
 	v := reflect.Indirect(reflect.ValueOf(value))
 	if v.Kind() == reflect.Struct && v.FieldByName("Extra").IsValid() {
 		return slices.AppendSeq([]string{}, maps.Keys(v.FieldByName("Extra").Interface().(map[string]json.RawMessage)))
@@ -247,6 +341,9 @@ func extraKeys(value any) []string {
 
 // written turns a value of the SDK back into the API's names, from its typed fields and its Extra.
 func written(v reflect.Value) any {
+	if v.IsValid() && v.Type() == reflect.TypeFor[http.Header]() {
+		return writtenHeaders(v.Interface().(http.Header))
+	}
 	switch v.Kind() {
 	case reflect.Invalid:
 		return nil
@@ -275,6 +372,14 @@ func written(v reflect.Value) any {
 	default:
 		return v.Interface()
 	}
+}
+
+func writtenHeaders(headers http.Header) object {
+	names := object{}
+	for name, values := range headers {
+		names[strings.ToLower(name)] = strings.Join(values, ", ")
+	}
+	return names
 }
 
 func writtenFields(v reflect.Value) object {
