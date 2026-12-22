@@ -1,0 +1,454 @@
+const AskStatusAnswered AskStatus = "answered"
+const AskStatusCancelled AskStatus = "cancelled"
+const AskStatusExpired AskStatus = "expired"
+const AskStatusPending AskStatus = "pending"
+const BodyTypeCSV BodyType = "csv"
+const BodyTypeCode BodyType = "code"
+const BodyTypeDiff BodyType = "diff"
+const BodyTypeForm BodyType = "form"
+const BodyTypeJSON BodyType = "json"
+const BodyTypeLog BodyType = "log"
+const BodyTypeMarkdown BodyType = "markdown"
+const BodyTypeNDJSON BodyType = "ndjson"
+const BodyTypeText BodyType = "text"
+const BodyTypeXML BodyType = "xml"
+const ChannelTypeAPI ChannelType = "api"
+const ChannelTypeAgent ChannelType = "agent"
+const ChannelTypeApp ChannelType = "app"
+const ChannelTypeConnect ChannelType = "connect"
+const ChannelTypeEmail ChannelType = "email"
+const ChannelTypeForm ChannelType = "form"
+const ChannelTypeWebhook ChannelType = "webhook"
+const KeyModeLive KeyMode = "live"
+const KeyModeTest KeyMode = "test"
+const PostStatusOpen PostStatus = "open"
+const PostStatusResolved PostStatus = "resolved"
+const PriorityLow Priority = "low"
+const PriorityNormal Priority = "normal"
+const PriorityUrgent Priority = "urgent"
+const RunResultCancelled RunResult = "cancelled"
+const RunResultFailed RunResult = "failed"
+const RunResultSucceeded RunResult = "succeeded"
+const RunStatusCancelled RunStatus = "cancelled"
+const RunStatusFailed RunStatus = "failed"
+const RunStatusRunning RunStatus = "running"
+const RunStatusStale RunStatus = "stale"
+const RunStatusSucceeded RunStatus = "succeeded"
+const ToneError Tone = "error"
+const ToneInfo Tone = "info"
+const ToneNeutral Tone = "neutral"
+const ToneSuccess Tone = "success"
+const ToneWarning Tone = "warning"
+const Version untyped string = "0.1.0"
+const WaitEndAnswered WaitEnd = "answered"
+const WaitEndCancelled WaitEnd = "cancelled"
+const WaitEndExpired WaitEnd = "expired"
+const WaitEndOpen WaitEnd = "open"
+func New(apiKey string, opts ...ClientOption) (*Client, error)
+func NewFromEnv(opts ...ClientOption) (*Client, error)
+func Ptr[T any](value T) *T
+func WithBaseURL(address string) ClientOption
+func WithHTTPClient(client *net/http.Client) ClientOption
+func WithIdempotencyKey(key string) CallOption
+func WithMaxTries(tries int) ClientOption
+func WithOnRetry(hear func(err error, wait time.Duration, nextTry int)) ClientOption
+func WithTimeout(limit time.Duration) ClientOption
+func WithUserAgent(product string) ClientOption
+func WithWaitTimeout(limit time.Duration) CallOption
+method (*APIError) Error() string
+method (*Ask) Approved() bool
+method (*Ask) ApprovedWith(question string, option string) bool
+method (*AsksService) Cancel(ctx context.Context, askID string) (*Ask, error)
+method (*AsksService) Create(ctx context.Context, ask *AskCreate, opts ...CallOption) (*Ask, error)
+method (*AsksService) CreateAndWait(ctx context.Context, ask *AskCreate, opts ...CallOption) (*WaitResult, error)
+method (*AsksService) Get(ctx context.Context, askID string) (*Ask, error)
+method (*AsksService) List(ctx context.Context, params *AskListParams) (*Page[Ask], error)
+method (*AsksService) Wait(ctx context.Context, askID string) (*Ask, error)
+method (*AsksService) WaitForAnswer(ctx context.Context, askID string, opts ...CallOption) (*WaitResult, error)
+method (*ChannelsService) Get(ctx context.Context, channelID string) (*Channel, error)
+method (*ChannelsService) List(ctx context.Context, params *ChannelListParams) (*Page[Channel], error)
+method (*Client) Request(ctx context.Context, method string, path string, request *RawRequest) (*RawResponse, error)
+method (*ConfigError) Error() string
+method (*KeyService) Get(ctx context.Context) (*KeyInfo, error)
+method (*KeyService) Revoke(ctx context.Context) error
+method (*NetworkError) Error() string
+method (*PostsService) Create(ctx context.Context, post *PostCreate, opts ...CallOption) (*PostWriteResult, error)
+method (*PostsService) Get(ctx context.Context, postID string) (*Post, error)
+method (*PostsService) List(ctx context.Context, params *PostListParams) (*Page[Post], error)
+method (*PostsService) Resolve(ctx context.Context, postID string) (*Post, error)
+method (*PostsService) Retract(ctx context.Context, postID string) error
+method (*RunsService) End(ctx context.Context, run string, end *RunEnd, opts ...CallOption) (*Run, error)
+method (*RunsService) Get(ctx context.Context, run string) (*Run, error)
+method (*RunsService) Heartbeat(ctx context.Context, run string) error
+method (*RunsService) Start(ctx context.Context, run *RunStart, opts ...CallOption) (*Run, error)
+method (*RunsService) Update(ctx context.Context, run string, update *RunUpdate) error
+method (*WaitResult) Approved() bool
+method (*WaitResult) ApprovedWith(question string, option string) bool
+type APIError struct
+type APIError struct, Code string
+type APIError struct, Problem *Problem
+type APIError struct, RequestID *string
+type APIError struct, RetryAfterS *int
+type APIError struct, Status int
+type AnswerValue struct
+type AnswerValue struct, Options []string
+type AnswerValue struct, Text *string
+type Ask struct
+type Ask struct, Answer *AskAnswer
+type Ask struct, CallbackEndpointID *string
+type Ask struct, CancelledAt *string
+type Ask struct, CancelledBy *string
+type Ask struct, ChannelID *string
+type Ask struct, ConnectionID *string
+type Ask struct, CreatedAt string
+type Ask struct, DryRun *bool
+type Ask struct, Escalation *AskEscalation
+type Ask struct, ExpiresAt string
+type Ask struct, Extra map[string]encoding/json.RawMessage
+type Ask struct, ID string
+type Ask struct, IgnoredTags []IgnoredTag
+type Ask struct, Kind string
+type Ask struct, Metadata map[string]any
+type Ask struct, PostID string
+type Ask struct, Questions []AskQuestion
+type Ask struct, Ref *string
+type Ask struct, Replayed bool
+type Ask struct, RetryAfterS *int
+type Ask struct, Status AskStatus
+type Ask struct, Tags []string
+type Ask struct, Text *string
+type Ask struct, Title string
+type Ask struct, Tone Tone
+type AskAnswer struct
+type AskAnswer struct, AnsweredAs *string
+type AskAnswer struct, AnsweredAt string
+type AskAnswer struct, AnsweredBy *PersonName
+type AskAnswer struct, Answers map[string]AnswerValue
+type AskAnswer struct, Source *string
+type AskCreate struct
+type AskCreate struct, Body any
+type AskCreate struct, BodyType BodyType
+type AskCreate struct, CallbackEndpointID string
+type AskCreate struct, ChannelID string
+type AskCreate struct, Event string
+type AskCreate struct, ExpiresIn int
+type AskCreate struct, Kind string
+type AskCreate struct, Language string
+type AskCreate struct, Metadata map[string]any
+type AskCreate struct, Priority Priority
+type AskCreate struct, Questions []AskQuestion
+type AskCreate struct, Ref string
+type AskCreate struct, Tags []string
+type AskCreate struct, TestOutcome TestOutcome
+type AskCreate struct, Text string
+type AskCreate struct, Title string
+type AskCreate struct, Tone Tone
+type AskCreate struct, URL string
+type AskEscalation struct
+type AskEscalation struct, EscalatedAt *string
+type AskEscalation struct, StandInNotifiedAt *string
+type AskEscalation struct, StandInSkippedReason *string
+type AskEscalation struct, Step string
+type AskListParams struct
+type AskListParams struct, ChannelID string
+type AskListParams struct, Cursor string
+type AskListParams struct, Limit int
+type AskListParams struct, Ref string
+type AskListParams struct, Status AskStatus
+type AskOption struct
+type AskOption struct, Description string
+type AskOption struct, Key string
+type AskOption struct, Label string
+type AskOption struct, Recommended bool
+type AskQuestion struct
+type AskQuestion struct, AllowText bool
+type AskQuestion struct, Key string
+type AskQuestion struct, Multi bool
+type AskQuestion struct, Options []AskOption
+type AskQuestion struct, Text string
+type AskStatus string
+type AsksService struct
+type BodySummary struct
+type BodySummary struct, Bytes int
+type BodySummary struct, Invalid *bool
+type BodySummary struct, Keys *int
+type BodySummary struct, Language *string
+type BodySummary struct, Lines *int
+type BodySummary struct, Rows *int
+type BodySummary struct, Type BodyType
+type BodyType string
+type CallOption func(*callConfig)
+type Channel struct
+type Channel struct, Code string
+type Channel struct, CreatedAt string
+type Channel struct, Description *string
+type Channel struct, Extra map[string]encoding/json.RawMessage
+type Channel struct, ID string
+type Channel struct, Name string
+type Channel struct, Paused *Pause
+type Channel struct, Recipients string
+type Channel struct, Type ChannelType
+type ChannelListParams struct
+type ChannelListParams struct, Cursor string
+type ChannelListParams struct, Limit int
+type ChannelListParams struct, Type ChannelType
+type ChannelType string
+type ChannelsService struct
+type Client struct
+type Client struct, Asks *AsksService
+type Client struct, Channels *ChannelsService
+type Client struct, Key *KeyService
+type Client struct, Posts *PostsService
+type Client struct, Runs *RunsService
+type ClientOption func(*clientConfig)
+type ConfigError struct
+type FieldError struct
+type FieldError struct, Code string
+type FieldError struct, Field string
+type FieldError struct, Message string
+type IgnoredTag struct
+type IgnoredTag struct, Reason string
+type IgnoredTag struct, Tag *string
+type KeyApp struct
+type KeyApp struct, ID string
+type KeyApp struct, Mode string
+type KeyApp struct, Name string
+type KeyApp struct, Status string
+type KeyChannel struct
+type KeyChannel struct, ID string
+type KeyChannel struct, Name string
+type KeyInfo struct
+type KeyInfo struct, App *KeyApp
+type KeyInfo struct, ChannelAccess *string
+type KeyInfo struct, Channels []KeyChannel
+type KeyInfo struct, DefaultChannel *KeyChannel
+type KeyInfo struct, ExpiresAt *string
+type KeyInfo struct, Extra map[string]encoding/json.RawMessage
+type KeyInfo struct, ID string
+type KeyInfo struct, Kind string
+type KeyInfo struct, Last4 string
+type KeyInfo struct, Maker *KeyMaker
+type KeyInfo struct, Mode *KeyMode
+type KeyInfo struct, Name string
+type KeyInfo struct, Origin *string
+type KeyInfo struct, Prefix string
+type KeyInfo struct, RateLimitPerMinute *int
+type KeyInfo struct, ReachedChannels []KeyReachedChannel
+type KeyInfo struct, ReachedCount *int
+type KeyInfo struct, Scopes []string
+type KeyInfo struct, Usage []UsageLine
+type KeyInfo struct, Workspace *KeyWorkspace
+type KeyMaker struct
+type KeyMaker struct, Email *string
+type KeyMaker struct, ID string
+type KeyMaker struct, Name *string
+type KeyMode string
+type KeyReachedChannel struct
+type KeyReachedChannel struct, Default bool
+type KeyReachedChannel struct, ID string
+type KeyReachedChannel struct, Name string
+type KeyReachedChannel struct, Recipients string
+type KeyService struct
+type KeyWorkspace struct
+type KeyWorkspace struct, ID string
+type KeyWorkspace struct, Name string
+type KeyWorkspace struct, PlanKey *string
+type NetworkError struct
+type NetworkError struct, Reason string
+type NetworkError struct, URL string
+type Page[T any] struct
+type Page[T any] struct, Data []T
+type Page[T any] struct, Extra map[string]encoding/json.RawMessage
+type Page[T any] struct, NextCursor *string
+type Pause struct
+type Pause struct, At string
+type Pause struct, Reason string
+type Pause struct, Until *string
+type PersonName struct
+type PersonName struct, FirstName string
+type PersonName struct, LastName string
+type PersonName struct, UserID *string
+type Post struct
+type Post struct, AskID *string
+type Post struct, BodySummary *BodySummary
+type Post struct, ChannelID *string
+type Post struct, CollapseKey *string
+type Post struct, ConnectionID *string
+type Post struct, CreatedAt string
+type Post struct, DryRun *bool
+type Post struct, Event *string
+type Post struct, ExpiresAt string
+type Post struct, Extra map[string]encoding/json.RawMessage
+type Post struct, ID string
+type Post struct, IsTest *bool
+type Post struct, Links []PostLink
+type Post struct, Priority Priority
+type Post struct, ResolvedAt *string
+type Post struct, ResolvedBy *Sender
+type Post struct, Revision int
+type Post struct, RunID *string
+type Post struct, Sender Sender
+type Post struct, Status PostStatus
+type Post struct, Tags []string
+type Post struct, Text *string
+type Post struct, Title string
+type Post struct, Tone Tone
+type Post struct, URL *string
+type Post struct, UpdatedAt string
+type PostCreate struct
+type PostCreate struct, Body any
+type PostCreate struct, BodyType BodyType
+type PostCreate struct, ChannelID string
+type PostCreate struct, CollapseKey string
+type PostCreate struct, Event string
+type PostCreate struct, ExpiresIn int
+type PostCreate struct, Language string
+type PostCreate struct, Links []PostLinkInput
+type PostCreate struct, Priority Priority
+type PostCreate struct, Tags []string
+type PostCreate struct, Text string
+type PostCreate struct, Title string
+type PostCreate struct, Tone Tone
+type PostCreate struct, URL string
+type PostLink struct
+type PostLink struct, FileName *string
+type PostLink struct, Host string
+type PostLink struct, Kind string
+type PostLink struct, Label *string
+type PostLink struct, URL string
+type PostLinkInput struct
+type PostLinkInput struct, FileName string
+type PostLinkInput struct, Kind string
+type PostLinkInput struct, Label string
+type PostLinkInput struct, URL string
+type PostListParams struct
+type PostListParams struct, ChannelID string
+type PostListParams struct, CollapseKey string
+type PostListParams struct, Cursor string
+type PostListParams struct, Limit int
+type PostListParams struct, Sender string
+type PostListParams struct, Status PostStatus
+type PostListParams struct, Tag []string
+type PostListParams struct, Tone Tone
+type PostStatus string
+type PostWriteResult struct
+type PostWriteResult struct, AskID *string
+type PostWriteResult struct, BodySummary *BodySummary
+type PostWriteResult struct, ChannelID *string
+type PostWriteResult struct, CollapseKey *string
+type PostWriteResult struct, ConnectionID *string
+type PostWriteResult struct, CreatedAt string
+type PostWriteResult struct, DryRun *bool
+type PostWriteResult struct, Event *string
+type PostWriteResult struct, ExpiresAt string
+type PostWriteResult struct, Extra map[string]encoding/json.RawMessage
+type PostWriteResult struct, ID string
+type PostWriteResult struct, IgnoredTags []IgnoredTag
+type PostWriteResult struct, IsTest *bool
+type PostWriteResult struct, Links []PostLink
+type PostWriteResult struct, Outcome string
+type PostWriteResult struct, Priority Priority
+type PostWriteResult struct, PriorityApplied *Priority
+type PostWriteResult struct, Replayed bool
+type PostWriteResult struct, ResolvedAt *string
+type PostWriteResult struct, ResolvedBy *Sender
+type PostWriteResult struct, Revision int
+type PostWriteResult struct, RunID *string
+type PostWriteResult struct, Sender Sender
+type PostWriteResult struct, Status PostStatus
+type PostWriteResult struct, Tags []string
+type PostWriteResult struct, Text *string
+type PostWriteResult struct, Title string
+type PostWriteResult struct, Tone Tone
+type PostWriteResult struct, URL *string
+type PostWriteResult struct, UpdatedAt string
+type PostsService struct
+type Priority string
+type Problem struct
+type Problem struct, Ask *Ask
+type Problem struct, Code string
+type Problem struct, Detail *string
+type Problem struct, Errors []FieldError
+type Problem struct, Extra map[string]encoding/json.RawMessage
+type Problem struct, Limit *int
+type Problem struct, LimitKey *string
+type Problem struct, RequestID string
+type Problem struct, ResetsAt *string
+type Problem struct, RetryAfterS *int
+type Problem struct, Scope *string
+type Problem struct, Status int
+type Problem struct, Surface *string
+type Problem struct, Title string
+type Problem struct, Type string
+type Problem struct, Used *int
+type RawRequest struct
+type RawRequest struct, IdempotencyKey string
+type RawRequest struct, JSON any
+type RawRequest struct, Query net/url.Values
+type RawResponse struct
+type RawResponse struct, Headers net/http.Header
+type RawResponse struct, JSON any
+type RawResponse struct, Status int
+type Run struct
+type Run struct, ChannelID string
+type Run struct, DryRun *bool
+type Run struct, EndedAt *string
+type Run struct, Extra map[string]encoding/json.RawMessage
+type Run struct, ID string
+type Run struct, LastUpdateAt *string
+type Run struct, PostID string
+type Run struct, Progress *int
+type Run struct, Replayed bool
+type Run struct, ResultText *string
+type Run struct, RunKey string
+type Run struct, Seq int
+type Run struct, StartedAt string
+type Run struct, Status RunStatus
+type Run struct, StepCount *int
+type Run struct, StepIndex *int
+type Run struct, StepLabel *string
+type Run struct, Title string
+type RunEnd struct
+type RunEnd struct, Body any
+type RunEnd struct, BodyType BodyType
+type RunEnd struct, Language string
+type RunEnd struct, Result RunResult
+type RunEnd struct, Text string
+type RunEnd struct, URL string
+type RunResult string
+type RunStart struct
+type RunStart struct, ChannelID string
+type RunStart struct, Priority Priority
+type RunStart struct, RunKey string
+type RunStart struct, StepCount int
+type RunStart struct, StepLabel string
+type RunStart struct, Text string
+type RunStart struct, Title string
+type RunStart struct, URL string
+type RunStatus string
+type RunUpdate struct
+type RunUpdate struct, Progress *int
+type RunUpdate struct, StepCount int
+type RunUpdate struct, StepIndex int
+type RunUpdate struct, StepLabel string
+type RunUpdate struct, Text string
+type RunsService struct
+type Sender struct
+type Sender struct, ID *string
+type Sender struct, Name string
+type Sender struct, Type string
+type TestOutcome struct
+type TestOutcome struct, AfterS *int
+type TestOutcome struct, Answers map[string]AnswerValue
+type TestOutcome struct, Status string
+type Tone string
+type UsageLine struct
+type UsageLine struct, Limit *int
+type UsageLine struct, LimitKey string
+type UsageLine struct, ResetsAt *string
+type UsageLine struct, Used int
+type WaitEnd string
+type WaitResult struct
+type WaitResult struct, Ask Ask
+type WaitResult struct, End WaitEnd
+type WaitResult struct, Replayed bool
