@@ -75,6 +75,9 @@ func callConfigOf(opts []CallOption) callConfig {
 
 // WithIdempotencyKey sets the idempotency key of a call. A second call with the same key does nothing new and returns
 // the answer of the first. Without this option the SDK makes a random key for each call.
+//
+// Take care with [AsksService.CreateAndWait]: a key that was used before returns the ask of that time with its answer,
+// so an old approval counts again. Give each thing to approve a key of its own.
 func WithIdempotencyKey(key string) CallOption {
 	return func(c *callConfig) { c.idempotencyKey = &key }
 }
