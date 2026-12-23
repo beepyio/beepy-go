@@ -21,6 +21,11 @@ import (
 	"time"
 )
 
+// askX is a small ask, and fieldsOfAskX is how the API gives it back.
+func askX() *AskCreate { return &AskCreate{Title: "x", Questions: []AskQuestion{{Key: "confirm"}}} }
+
+const fieldsOfAskX = `"title":"x","questions":[{"key":"confirm"}]`
+
 func wantAPIError(t *testing.T, err error, code string) {
 	t.Helper()
 	if e, ok := errors.AsType[*APIError](err); !ok || e.Code != code {
@@ -114,16 +119,16 @@ func TestAWriteWithoutAnIDIsAnError(t *testing.T) {
 	for name, call := range map[string]func(*Client) error{
 		"posts.create":  func(c *Client) error { return second(c.Posts.Create(t.Context(), &PostCreate{Title: "x"})) },
 		"posts.resolve": func(c *Client) error { return second(c.Posts.Resolve(t.Context(), "p")) },
-		"asks.create":   func(c *Client) error { return second(c.Asks.Create(t.Context(), &AskCreate{Title: "x"})) },
+		"asks.create":   func(c *Client) error { return second(c.Asks.Create(t.Context(), askX())) },
 		"asks.create_and_wait": func(c *Client) error {
-			return second(c.Asks.CreateAndWait(t.Context(), &AskCreate{Title: "x"}))
+			return second(c.Asks.CreateAndWait(t.Context(), askX()))
 		},
 		"runs.start": func(c *Client) error { return second(c.Runs.Start(t.Context(), &RunStart{RunKey: "r"})) },
 		"runs.end":   func(c *Client) error { return second(c.Runs.End(t.Context(), "r", &RunEnd{Result: RunResultFailed})) },
 	} {
 		for _, body := range []string{
 			`{}`, `{"id":null}`, `{"id":""}`, `{"message":"Service is starting"}`,
-			`{"status":"answered","answer":{"answers":{"confirm":{"options":["approve"]}}}}`,
+			`{"title":"x","questions":[{"key":"confirm"}],"status":"answered","answer":{"answers":{"confirm":{"options":["approve"]}}}}`,
 		} {
 			t.Run(name+" "+body, func(t *testing.T) {
 				var requests int
@@ -140,6 +145,113 @@ func TestAWriteWithoutAnIDIsAnError(t *testing.T) {
 	}
 }
 
+// The answer of another ask must never count for a new one, also when it comes back in the place of the new one.
+func TestANewAskMustBeTheOneThatWasSent(t *testing.T) {
+	const (
+		title     = "Ship v2.4.1 to production?"
+		sameTitle = `"title":"Ship v2.4.1 to production?"`
+		confirm   = `{"key":"confirm","options":[{"key":"approve","label":"Yes"},{"key":"deny"}]}`
+		note      = `{"key":"note","allow_text":true}`
+		same      = `"questions":[` + confirm + `,` + note + `]`
+	)
+	type test struct {
+		sent, fields string
+		ok           bool
+	}
+	tests := map[string]test{
+		"the same":                 {title, sameTitle + `,` + same, true},
+		"an empty list of options": {title, sameTitle + `,"questions":[` + confirm + `,{"key":"note","options":[]}]`, true},
+		"null for no options":      {title, sameTitle + `,"questions":[` + confirm + `,{"key":"note","options":null}]`, true},
+
+		"another title":              {title, `"title":"Order lunch?",` + same, false},
+		"another number in it":       {title, `"title":"Ship v2.4.2 to production?",` + same, false},
+		"another case":               {title, `"title":"ship v2.4.1 to production?",` + same, false},
+		"a longer title":             {title, `"title":"Ship v2.4.1 to production? No",` + same, false},
+		"no title":                   {title, same, false},
+		"title null":                 {title, `"title":null,` + same, false},
+		"title empty":                {title, `"title":"",` + same, false},
+		"no title was sent":          {"", `"title":"",` + same, false},
+		"only spaces were sent":      {" \u200b", `"title":" ",` + same, false},
+		"no questions":               {title, sameTitle, false},
+		"questions null":             {title, sameTitle + `,"questions":null`, false},
+		"questions empty":            {title, sameTitle + `,"questions":[]`, false},
+		"a question less":            {title, sameTitle + `,"questions":[` + confirm + `]`, false},
+		"a question more":            {title, sameTitle + `,"questions":[` + confirm + `,` + note + `,{"key":"more"}]`, false},
+		"another order of questions": {title, sameTitle + `,"questions":[` + note + `,` + confirm + `]`, false},
+		"another question":           {title, sameTitle + `,"questions":[` + confirm + `,{"key":"Note"}]`, false},
+		"another option":             {title, sameTitle + `,"questions":[{"key":"confirm","options":[{"key":"approve"},{"key":"later"}]},` + note + `]`, false},
+		"another order of options":   {title, sameTitle + `,"questions":[{"key":"confirm","options":[{"key":"deny"},{"key":"approve"}]},` + note + `]`, false},
+		"an option less":             {title, sameTitle + `,"questions":[{"key":"confirm","options":[{"key":"approve"}]},` + note + `]`, false},
+		"an option more":             {title, sameTitle + `,"questions":[` + confirm + `,{"key":"note","options":[{"key":"a"}]}]`, false},
+		"a key with a space":         {title, sameTitle + `,"questions":[{"key":"confirm ","options":[{"key":"approve"},{"key":"deny"}]},` + note + `]`, false},
+
+		"another title without a Latin letter": {"\u53d1\u5e03\u5417\uff1f", `"title":"\u5403\u996d\u5417\uff1f",` + same, false},
+		"the same without a Latin letter":      {"\u53d1\u5e03\u5417\uff1f", `"title":"\u53d1\u5e03\u5417\uff1f",` + same, true},
+		"a byte that is no text":               {"Ship \xff\xfe?", `"title":"Ship \ufffd\ufffd?",` + same, true},
+	}
+	// The API takes these out of a title or cuts them at its ends; the characters next to them count.
+	for _, r := range []rune{0, '\n', 0x1F, ' ', 0x7F, 0x85, 0xA0, 0x2000, 0x200F, 0x2028, 0x202F, 0x205F, 0x206F, 0x3000, 0xFEFF} {
+		tests[fmt.Sprintf("%U was sent", r)] = test{string(r) + "Ship" + string(r) + "it?" + string(r), `"title":"Shipit?",` + same, true}
+		tests[fmt.Sprintf("%U came back", r)] = test{"Shipit?", fmt.Sprintf(`"title":"Ship\u%04xit?",`, r) + same, true}
+	}
+	for _, r := range []rune{'!', '~', 0xA1, 0xAD, 0x1FFF, 0x2010, 0x2027, 0x2030, 0x205E, 0x2070, 0x2FFF, 0x3001, 0xFEFE, 0xFF00} {
+		tests[fmt.Sprintf("%U was sent", r)] = test{"Ship" + string(r) + "it?", `"title":"Shipit?",` + same, false}
+		tests[fmt.Sprintf("%U came back", r)] = test{"Shipit?", fmt.Sprintf(`"title":"Ship\u%04xit?",`, r) + same, false}
+	}
+	calls := map[string]func(*Client, *AskCreate) (*Ask, error){
+		"asks.create": func(c *Client, ask *AskCreate) (*Ask, error) { return c.Asks.Create(t.Context(), ask) },
+		"asks.create_and_wait": func(c *Client, ask *AskCreate) (*Ask, error) {
+			result, err := c.Asks.CreateAndWait(t.Context(), ask)
+			if err != nil {
+				return nil, err
+			}
+			return &result.Ask, nil
+		},
+	}
+	for name, test := range tests {
+		for op, call := range calls {
+			for _, status := range []string{"answered", "pending"} {
+				t.Run(op+" "+status+" "+name, func(t *testing.T) {
+					const approved = `"answer":{"answers":{"confirm":{"options":["approve"]}}}}`
+					var requests []string
+					client := clientOf(t, func(w http.ResponseWriter, r *http.Request) {
+						requests = append(requests, r.Method)
+						if r.Method == http.MethodPost {
+							w.WriteHeader(http.StatusCreated)
+							io.WriteString(w, `{"id":"a","status":"`+status+`",`+test.fields+`,`+approved)
+							return
+						}
+						io.WriteString(w, `{"id":"a","status":"answered",`+approved)
+					})
+					ask, err := call(client, &AskCreate{Title: test.sent, Questions: []AskQuestion{
+						{Key: "confirm", Options: []AskOption{{Key: "approve", Label: "Approve"}, {Key: "deny", Label: "Deny"}}},
+						{Key: "note", AllowText: true},
+					}})
+					if test.ok {
+						if err != nil || ask.ID != "a" {
+							t.Errorf("got %+v, %v, want the ask", ask, err)
+						}
+						return
+					}
+					wantAPIError(t, err, "http_201")
+					if ask.Approved() || len(requests) != 1 {
+						t.Errorf("approved: %v, after the requests %v, want no approval after one", ask.Approved(), requests)
+					}
+				})
+			}
+		}
+	}
+}
+
+// Without questions there is nothing to compare, also when none were sent.
+func TestANewAskWithoutQuestionsIsAnError(t *testing.T) {
+	client := clientOf(t, func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"id":"a","title":"x","status":"answered"}`)
+	})
+	wantAPIError(t, second(client.Asks.Create(t.Context(), &AskCreate{Title: "x"})), "http_200")
+	wantAPIError(t, second(client.Asks.CreateAndWait(t.Context(), &AskCreate{Title: "x"})), "http_200")
+}
+
 // With a key the SDK made, only its own earlier try can have been there before.
 func TestReplayedTellsOfAnEarlierCall(t *testing.T) {
 	calls := map[string]func(*Client, ...CallOption) (bool, error){
@@ -148,11 +260,11 @@ func TestReplayedTellsOfAnEarlierCall(t *testing.T) {
 			return err == nil && post.Replayed, err
 		},
 		"asks.create": func(c *Client, opts ...CallOption) (bool, error) {
-			ask, err := c.Asks.Create(t.Context(), &AskCreate{Title: "x"}, opts...)
+			ask, err := c.Asks.Create(t.Context(), askX(), opts...)
 			return err == nil && ask.Replayed, err
 		},
 		"asks.create_and_wait": func(c *Client, opts ...CallOption) (bool, error) {
-			result, err := c.Asks.CreateAndWait(t.Context(), &AskCreate{Title: "x"}, opts...)
+			result, err := c.Asks.CreateAndWait(t.Context(), askX(), opts...)
 			return err == nil && result.Replayed, err
 		},
 		"runs.start": func(c *Client, opts ...CallOption) (bool, error) {
@@ -173,7 +285,7 @@ func TestReplayedTellsOfAnEarlierCall(t *testing.T) {
 				}
 				w.Header().Set("Idempotent-Replayed", "true")
 				w.WriteHeader(http.StatusCreated)
-				io.WriteString(w, `{"id":"x","status":"answered"}`)
+				io.WriteString(w, `{"id":"x",`+fieldsOfAskX+`,"status":"answered"}`)
 			})
 			if replayed, err := call(client); err != nil || replayed || tries != 2 {
 				t.Errorf("a key of the SDK: got %v, %v after %d tries, want false after 2", replayed, err, tries)

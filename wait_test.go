@@ -140,13 +140,13 @@ func TestCreateAndWaitMakesOneAsk(t *testing.T) {
 		if r.Method == http.MethodPost {
 			created++
 			w.Header().Set("Idempotent-Replayed", "true")
-			io.WriteString(w, `{"id":"a","status":"pending"}`)
+			io.WriteString(w, `{"id":"a",`+fieldsOfAskX+`,"status":"pending"}`)
 			return
 		}
 		w.WriteHeader(http.StatusForbidden)
 		io.WriteString(w, `{"code":"forbidden","title":"No."}`)
 	})
-	result, err := client.Asks.CreateAndWait(t.Context(), &AskCreate{Title: "x"})
+	result, err := client.Asks.CreateAndWait(t.Context(), askX())
 	if err == nil || err.Error() != "forbidden" || result != nil || created != 1 {
 		t.Errorf("got %v, %v after %d asks, want the error of the wait after 1", result, err, created)
 	}
@@ -186,7 +186,7 @@ func TestAnotherAskIsNoAnswer(t *testing.T) {
 			return &result.Ask, nil
 		},
 		"asks.create_and_wait": func(c *Client) (*Ask, error) {
-			result, err := c.Asks.CreateAndWait(t.Context(), &AskCreate{Title: "x"})
+			result, err := c.Asks.CreateAndWait(t.Context(), askX())
 			if err != nil {
 				return nil, err
 			}
@@ -202,7 +202,7 @@ func TestAnotherAskIsNoAnswer(t *testing.T) {
 				var reads int
 				client := clientOf(t, func(w http.ResponseWriter, r *http.Request) {
 					if r.Method == http.MethodPost {
-						io.WriteString(w, `{"id":"ask-a","status":"pending"}`)
+						io.WriteString(w, `{"id":"ask-a",`+fieldsOfAskX+`,"status":"pending"}`)
 						return
 					}
 					reads++
@@ -257,7 +257,7 @@ func TestTheLastReadOfAWaitIsOneShortTry(t *testing.T) {
 func TestAStatusNobodyKnowsIsNoAnswer(t *testing.T) {
 	const answer = `"answer":{"answers":{"confirm":{"options":["approve"]}}}`
 	for _, status := range []string{"superseded", "Answered", "answered ", "approved", ""} {
-		body := `{"id":"a","status":"` + status + `",` + answer + `}`
+		body := `{"id":"a",` + fieldsOfAskX + `,"status":"` + status + `",` + answer + `}`
 		client := clientOf(t, func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, body) })
 		for name, call := range map[string]func() (*WaitResult, error){
 			"wait_for_answer": func() (*WaitResult, error) { return client.Asks.WaitForAnswer(t.Context(), "a") },
@@ -265,7 +265,7 @@ func TestAStatusNobodyKnowsIsNoAnswer(t *testing.T) {
 				return client.Asks.WaitForAnswer(t.Context(), "a", WithWaitTimeout(time.Nanosecond))
 			},
 			"create_and_wait": func() (*WaitResult, error) {
-				return client.Asks.CreateAndWait(t.Context(), &AskCreate{Title: "x"})
+				return client.Asks.CreateAndWait(t.Context(), askX())
 			},
 		} {
 			result, err := call()

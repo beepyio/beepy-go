@@ -63,7 +63,8 @@ var exampleAnswers = map[string]struct {
 	"POST /v1/asks": {
 		`{"title":"Ship v2.4.1 to production?","kind":"deploy","expires_in":600,"questions":[{"key":"confirm","options":[
 			{"key":"approve","label":"Approve","recommended":true},{"key":"deny","label":"Deny"}]}]}`,
-		201, `{"id":"a1","status":"pending"}`,
+		201, `{"id":"a1","title":"Ship v2.4.1 to production?","status":"pending","questions":[{"key":"confirm","options":[
+			{"key":"approve","label":"Approve","recommended":true},{"key":"deny","label":"Deny"}]}]}`,
 	},
 	"GET /v1/asks/a1/wait": {
 		"", 200, `{"id":"a1","status":"answered","answer":{"answers":{"confirm":{"options":["approve"]}}}}`,
