@@ -154,7 +154,7 @@ func TestDenied(t *testing.T) {
 }
 ```
 
-An ask without an answer in the script fails the test. There are also `Expire()`, `NoAnswer()`, `Fail(status, code)` and `NoNetwork()`.
+An ask without an answer in the script fails the test. A line of the script that no ask took is not reported, so check `fake.SentAsks()` too. There are also `Expire()`, `NoAnswer()`, `Fail(status, code)` and `NoNetwork()`.
 
 To try the real API, use a test key (`bpy_test_…`) with `TestOutcome`.
 
