@@ -438,6 +438,26 @@ func TestNumbersInFreeDataStayAsTheyAre(t *testing.T) {
 	check("data of an event", event.Data)
 }
 
+// A raw answer keeps its numbers too, and is still an error when it is no JSON, also when it only starts like some.
+func TestNumbersInARawAnswerStayAsTheyAre(t *testing.T) {
+	for body, want := range map[string]any{
+		`{"big":9223372036854775807,"list":[1.10]}`: map[string]any{"big": json.Number("9223372036854775807"), "list": []any{json.Number("1.10")}},
+		`9007199254740993`:                          json.Number("9007199254740993"),
+		`null`:                                      nil,
+	} {
+		client := clientOf(t, func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, body) })
+		response, err := client.Request(t.Context(), http.MethodGet, "/v1/posts/p", nil)
+		if err != nil || !reflect.DeepEqual(response.JSON, want) {
+			t.Errorf("%s: got %+v, %v", body, response, err)
+		}
+	}
+	for _, body := range []string{`{"id":"p"} and more`, `{"id":"p"}{}`, `{"id":`, `<html>`} {
+		client := clientOf(t, func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, body) })
+		_, err := client.Request(t.Context(), http.MethodGet, "/v1/posts/p", nil)
+		wantAPIError(t, err, "http_200")
+	}
+}
+
 func TestALongRetryAfterIsLeftToTheCaller(t *testing.T) {
 	for _, digits := range []string{"11", "9999999999999999", strings.Repeat("9", 400)} {
 		var requests atomic.Int32

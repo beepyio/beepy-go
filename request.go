@@ -84,7 +84,7 @@ func (c *Client) Request(ctx context.Context, method, path string, request *RawR
 		return nil, err
 	}
 	response := &RawResponse{Status: got.status, Headers: got.header}
-	if len(got.body) > 0 && json.Unmarshal(got.body, &response.JSON) != nil {
+	if len(got.body) > 0 && (!json.Valid(got.body) || readFree(got.body, &response.JSON) != nil) {
 		return nil, newAPIError(got, nil)
 	}
 	return response, nil
@@ -477,7 +477,7 @@ func readValue(data json.RawMessage, into reflect.Value) error {
 }
 
 // readFree reads data whose form only the caller knows. A number stays the text it is, because a float64 would change
-// a large one.
+// a large one. It does not look behind the first value.
 func readFree(data []byte, into any) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()

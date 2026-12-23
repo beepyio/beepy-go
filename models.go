@@ -475,6 +475,7 @@ type Page[T any] struct {
 type RawResponse struct {
 	Status  int         `json:"status"`  // the HTTP status
 	Headers http.Header `json:"headers"` // the HTTP headers
-	// JSON is the body, read as [encoding/json.Unmarshal] reads into an any; nil when there is none.
+	// JSON is the body, read as [encoding/json.Unmarshal] reads into an any, but with each number as an
+	// [encoding/json.Number]: a float64 would change a large one. It is nil when there is no body.
 	JSON any `json:"json"`
 }
