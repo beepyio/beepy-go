@@ -10,21 +10,6 @@
   Send posts and asks to yourself and your team in the Beepy mobile app.
 </p>
 
-<!-- NOT RELEASED YET. At 0.1.0: delete from this line to the line "AT 0.1.0:", both included, and the closing mark after the links. -->
-<p align="center">
-  <a href="https://github.com/beepyio/beepy-go/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-545B65?style=flat-square&labelColor=13253D"></a>
-</p>
-
-<p align="center">
-  <a href="https://docs.beepy.io/api">API reference</a> ·
-  <a href="https://app.beepy.io">Web dashboard</a> ·
-  <a href="https://beepy.io/support">Support</a>
-</p>
-
-> **Not released yet.** The Beepy SDK for Go is in development and there is no package to install. Until then, use the
-> [Beepy API](https://docs.beepy.io/api) directly.
-
-<!-- AT 0.1.0:
 <p align="center">
   <a href="https://pkg.go.dev/github.com/beepyio/beepy-go"><img alt="go version" src="https://img.shields.io/github/v/tag/beepyio/beepy-go?label=go&color=264D83&style=flat-square&labelColor=13253D"></a>
   <a href="https://github.com/beepyio/beepy-go/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/beepyio/beepy-go/actions/workflows/ci.yml/badge.svg?branch=main"></a>
@@ -37,7 +22,6 @@
   <a href="https://app.beepy.io">Web dashboard</a> ·
   <a href="https://beepy.io/support">Support</a>
 </p>
--->
 
 <p align="center">
   <picture>
