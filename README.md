@@ -123,6 +123,41 @@ if errors.As(err, &apiErr) && apiErr.Code == "validation_failed" && apiErr.Probl
 }
 ```
 
+## Test your code
+
+Test your code with no network, no API key and no real wait. Give it `fake.Client` and say what the person answers.
+
+```go
+import "github.com/beepyio/beepy-go/beepytest"
+
+func deploy(ctx context.Context, client *beepy.Client, version string) bool {
+	options := []beepy.AskOption{{Key: "approve", Label: "Approve"}, {Key: "deny", Label: "Deny"}}
+	ask := &beepy.AskCreate{Title: "Ship " + version + "?", Questions: []beepy.AskQuestion{{Key: "confirm", Options: options}}}
+	result, err := client.Asks.CreateAndWait(ctx, ask)
+	return err == nil && result.Approved()
+}
+
+func TestApproved(t *testing.T) {
+	fake := beepytest.New(t)
+	fake.Approve()
+	if !deploy(t.Context(), fake.Client, "v2.4.1") || fake.SentAsks()[0].Title != "Ship v2.4.1?" {
+		t.Errorf("not deployed, or another ask: %+v", fake.SentAsks())
+	}
+}
+
+func TestDenied(t *testing.T) {
+	fake := beepytest.New(t)
+	fake.Deny()
+	if deploy(t.Context(), fake.Client, "v2.4.1") {
+		t.Error("deployed without approval")
+	}
+}
+```
+
+An ask without an answer in the script fails the test. There are also `Expire()`, `NoAnswer()`, `Fail(status, code)` and `NoNetwork()`.
+
+To try the real API, use a test key (`bpy_test_…`) with `TestOutcome`.
+
 ## Versions and support
 
 Go 1.26 and 1.27. An old version is dropped only in a minor release. While the version starts with 0, a minor release may also change a name; the changelog says when.
