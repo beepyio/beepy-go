@@ -67,6 +67,7 @@ type core struct {
 	maxTries      int
 	onRetry       func(err error, wait time.Duration, nextTry int)
 	transport     http.RoundTripper // nil: http.DefaultTransport
+	given         http.RoundTripper // as the caller gave it; held because its copy, see withoutProxy, goes when it goes
 	hooks         hooks.Hooks
 }
 
@@ -127,6 +128,7 @@ func New(apiKey string, opts ...ClientOption) (*Client, error) {
 		maxTries:      max(config.maxTries, 1),
 		onRetry:       config.onRetry,
 		transport:     transport,
+		given:         config.httpClient.Transport,
 		hooks:         hooks.Real(),
 	}
 	return &Client{

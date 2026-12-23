@@ -362,6 +362,42 @@ func TestTheCopyOfATransportGoesWithIt(t *testing.T) {
 	}
 }
 
+// The same program, with a garbage collection while a client is still in use: the copy must stay as long as the client,
+// or the connection of its next call is never closed.
+func TestAClientInUseKeepsTheCopyOfItsTransport(t *testing.T) {
+	var open atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, `{"id":"p"}`) }))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		switch state {
+		case http.StateNew:
+			open.Add(1)
+		case http.StateClosed:
+			open.Add(-1)
+		}
+	}
+	server.Start()
+	defer server.Close()
+	for range 10 {
+		client, err := New(testKey, WithBaseURL(server.URL), WithHTTPClient(&http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment}}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 3 {
+			runtime.GC()
+			time.Sleep(time.Millisecond)
+		}
+		if _, err := client.Posts.Get(t.Context(), "p"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for end := time.Now().Add(5 * time.Second); open.Load() > 0 && time.Now().Before(end); time.Sleep(time.Millisecond) {
+		runtime.GC()
+	}
+	if open.Load() > 0 {
+		t.Errorf("%d connections of 10 clients are left open", open.Load())
+	}
+}
+
 func TestNoErrorHoldsTheKeyOrTheSecret(t *testing.T) {
 	client := clientOf(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
