@@ -12,7 +12,7 @@ import (
 
 // PostCreate is a new post. Title is required.
 type PostCreate struct {
-	ChannelID   string          `json:"channel_id,omitzero"`   // needed when the key can reach several channels
+	ChannelID   string          `json:"channel_id,omitzero"`   // needed when the key has several channels and no default channel
 	Title       string          `json:"title,omitzero"`        // required
 	Text        string          `json:"text,omitzero"`         // the text under the title
 	Priority    Priority        `json:"priority,omitzero"`     // how loud it is
@@ -72,7 +72,7 @@ func (p *PostListParams) query() url.Values {
 
 // AskCreate is a new ask. Title and Questions are required.
 type AskCreate struct {
-	ChannelID string        `json:"channel_id,omitzero"` // needed when the key can reach several channels
+	ChannelID string        `json:"channel_id,omitzero"` // needed when the key has several channels and no default channel
 	Title     string        `json:"title,omitzero"`      // required
 	Text      string        `json:"text,omitzero"`       // the text under the title
 	Priority  Priority      `json:"priority,omitzero"`   // how loud it is
@@ -130,7 +130,7 @@ func (p *AskListParams) query() url.Values {
 type RunStart struct {
 	// RunKey is your own name for the run. While a run with this key is running, starting it again returns that run.
 	RunKey    string   `json:"run_key,omitzero"`
-	ChannelID string   `json:"channel_id,omitzero"` // needed when the key can reach several channels
+	ChannelID string   `json:"channel_id,omitzero"` // needed when the key has several channels and no default channel
 	Title     string   `json:"title,omitzero"`      // required
 	Text      string   `json:"text,omitzero"`       // the text under the title
 	URL       string   `json:"url,omitzero"`        // the main link, https only
