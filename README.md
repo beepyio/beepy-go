@@ -10,21 +10,6 @@
   Send posts and asks to yourself and your team in the Beepy mobile app.
 </p>
 
-<!-- NOT RELEASED YET. At 0.1.0: delete from this line to the line "AT 0.1.0:", both included, and the closing mark after the links. -->
-<p align="center">
-  <a href="https://github.com/beepyio/beepy-go/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-545B65?style=flat-square&labelColor=13253D"></a>
-</p>
-
-<p align="center">
-  <a href="https://docs.beepy.io/api">API reference</a> ·
-  <a href="https://app.beepy.io">Web dashboard</a> ·
-  <a href="https://beepy.io/support">Support</a>
-</p>
-
-> **Not released yet.** The Beepy SDK for Go is in development and there is no package to install. Until then, use the
-> [Beepy API](https://docs.beepy.io/api) directly.
-
-<!-- AT 0.1.0:
 <p align="center">
   <a href="https://pkg.go.dev/github.com/beepyio/beepy-go"><img alt="go version" src="https://img.shields.io/github/v/tag/beepyio/beepy-go?label=go&color=264D83&style=flat-square&labelColor=13253D"></a>
   <a href="https://github.com/beepyio/beepy-go/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/beepyio/beepy-go/actions/workflows/ci.yml/badge.svg?branch=main"></a>
@@ -37,7 +22,6 @@
   <a href="https://app.beepy.io">Web dashboard</a> ·
   <a href="https://beepy.io/support">Support</a>
 </p>
--->
 
 <p align="center">
   <picture>
@@ -52,11 +36,15 @@
 go get github.com/beepyio/beepy-go
 ```
 
-You need Go 1.26 or newer and the **Beepy mobile app** on your phone.
+You need Go 1.26 or newer and the **Beepy mobile app** on your phone. In a new folder, run `go mod init` with a name for your module first.
 
 ## API key
 
-Make a key in the [web dashboard](https://app.beepy.io), in the channel's settings under **Credentials**. Keep it in the environment variable `BEEPY_API_KEY`, never in code.
+Make a key in the [web dashboard](https://app.beepy.io), in the channel's settings under **Credentials**. Keep it in the environment variable `BEEPY_API_KEY`, never in code. To send an ask and wait for its answer, the key needs the permissions `asks:write` and `own:read`.
+
+```go
+import beepy "github.com/beepyio/beepy-go"
+```
 
 ```go
 client, err := beepy.NewFromEnv()
@@ -68,7 +56,7 @@ client, err := beepy.NewFromEnv()
 post, err := client.Posts.Create(ctx, &beepy.PostCreate{Title: "Deploy finished", Text: "api v2.4.1 is live"})
 ```
 
-It reaches your Beepy workspace, not your own app's users. A key for several channels also needs the channel's ID.
+`ctx` is the `context.Context` of your program, such as `context.Background()`. The post reaches your Beepy workspace, not your own app's users. A key for several channels and no default channel also needs `ChannelID`.
 
 ## Ask and wait for the answer
 
@@ -83,38 +71,76 @@ result, err := client.Asks.CreateAndWait(ctx, &beepy.AskCreate{
 if err == nil && result.Approved() { /* deploy */ }
 ```
 
-`Approved()` is true only for **Approve**. Deny, no answer, an expired or canceled ask: all false.
+`Approved()` is true only for **Approve**. Deny, no answer, an expired or canceled ask: all false. A stand-in's answer and a test key's answer count too: check `AnsweredAs` and `Source` in `result.Ask.Answer` when they must not.
 
 ## Report a run
 
-Report a job's progress, from start to end.
+Report a job's progress, from start to end. Use the run's ID, as here: a key for several channels cannot use the `RunKey` in its place.
 
 ```go
 run, err := client.Runs.Start(ctx, &beepy.RunStart{RunKey: "backup:2026-12-22", Title: "Nightly backup", StepCount: 3})
+if err != nil {
+	return err
+}
 err = client.Runs.Update(ctx, run.ID, &beepy.RunUpdate{StepIndex: 2, StepLabel: "Upload"})
 run, err = client.Runs.End(ctx, run.ID, &beepy.RunEnd{Result: beepy.RunResultSucceeded})
 ```
 
 ## Check a webhook signature
 
-Beepy signs every webhook event. Check the raw body before you parse it.
+Beepy signs every webhook event. Check the raw body before you parse it. An event can arrive more than once: skip a `webhook-id` you have already handled. In an HTTP handler, `rawBody` is what `io.ReadAll(r.Body)` returns.
 
 ```go
 wh, err := beepy.NewWebhook(os.Getenv("BEEPY_WEBHOOK_SECRET"))
-event, err := wh.Verify(rawBody, r.Header)  // *beepy.WebhookError
+event, err := wh.Verify(rawBody, r.Header)  // err is a *beepy.WebhookError
 ```
 
 ## Errors and retries
 
-Calls are tried up to 3 times with the same idempotency key when another try can help. A quota and other `4xx` errors come back at once.
+Calls are tried up to 3 times with the same idempotency key when another try can help. A quota and other `4xx` errors come back at once. When the API sends no response, as after a timeout, the error is a `*beepy.NetworkError`.
 
 ```go
 post, err := client.Posts.Create(ctx, &beepy.PostCreate{Title: "Deploy finished"})
 var apiErr *beepy.APIError
-if errors.As(err, &apiErr) && apiErr.Code == "validation_failed" {
+if errors.As(err, &apiErr) && apiErr.Code == "validation_failed" && apiErr.Problem != nil {
 	fmt.Println(apiErr.Problem.Errors)
 }
 ```
+
+## Test your code
+
+Test your code with no network, no API key and no real wait. Give it `fake.Client` and say what the person answers.
+
+```go
+import "github.com/beepyio/beepy-go/beepytest"
+
+func deploy(ctx context.Context, client *beepy.Client, version string) bool {
+	options := []beepy.AskOption{{Key: "approve", Label: "Approve"}, {Key: "deny", Label: "Deny"}}
+	ask := &beepy.AskCreate{Title: "Ship " + version + "?", Questions: []beepy.AskQuestion{{Key: "confirm", Options: options}}}
+	result, err := client.Asks.CreateAndWait(ctx, ask)
+	return err == nil && result.Approved()
+}
+
+func TestApproved(t *testing.T) {
+	fake := beepytest.New(t)
+	fake.Approve()
+	if !deploy(t.Context(), fake.Client, "v2.4.1") || fake.SentAsks()[0].Title != "Ship v2.4.1?" {
+		t.Errorf("not deployed, or another ask: %+v", fake.SentAsks())
+	}
+}
+
+func TestDenied(t *testing.T) {
+	fake := beepytest.New(t)
+	fake.Deny()
+	if deploy(t.Context(), fake.Client, "v2.4.1") {
+		t.Error("deployed without approval")
+	}
+}
+```
+
+An ask without an answer in the script fails the test. A line of the script that no ask took is not reported, so check `fake.SentAsks()` too. There are also `Expire()`, `NoAnswer()`, `Fail(status, code)` and `NoNetwork()`.
+
+To try the real API, use a test key (`bpy_test_…`) with `TestOutcome`.
 
 ## Versions and support
 
@@ -124,4 +150,4 @@ Go 1.26 and 1.27. An old version is dropped only in a minor release. While the v
 - **Help:** [Beepy support](https://beepy.io/support) for your account or delivery; [issues](https://github.com/beepyio/beepy-go/issues) for a bug in this SDK.
 - **Security:** report problems privately, as [`SECURITY.md`](https://github.com/beepyio/beepy-go/blob/main/SECURITY.md) describes.
 - **Privacy and terms:** [Privacy Policy](https://beepy.io/privacy) · [Terms of Service](https://beepy.io/terms)
-- **License:** [MIT](https://github.com/beepyio/beepy-go/blob/main/LICENSE). The Beepy name and logos are trademarks of Joystery Ltd and are not covered by it. The Go logo is a trademark of Google. Not affiliated with Beepy.
+- **License:** [MIT](https://github.com/beepyio/beepy-go/blob/main/LICENSE). The Beepy name and logos are trademarks of Joystery Ltd and are not covered by it. The Go logo is a trademark of Google. Beepy is not affiliated with Google.
