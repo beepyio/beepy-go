@@ -71,6 +71,8 @@ result, err := client.Asks.CreateAndWait(ctx, &beepy.AskCreate{
 if err == nil && result.Approved() { /* deploy */ }
 ```
 
+Asks need a paid plan (Pro or higher).
+
 `Approved()` is true only for **Approve**. Deny, no answer, an expired or canceled ask: all false. A stand-in's answer and a test key's answer count too: check `AnsweredAs` and `Source` in `result.Ask.Answer` when they must not.
 
 ## Report a run
