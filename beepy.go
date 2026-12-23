@@ -31,6 +31,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"weak"
 
 	"github.com/beepyio/beepy-go/internal/hooks"
 )
@@ -195,18 +196,31 @@ func withoutProxy(transport http.RoundTripper) http.RoundTripper {
 	}
 	direct.Lock()
 	defer direct.Unlock()
-	if direct.of != platform {
-		direct.of, direct.copy = platform, platform.Clone()
-		direct.copy.Proxy = nil
+	of := weak.Make(platform)
+	kept := direct.copies[of]
+	if kept == nil {
+		kept = platform.Clone()
+		kept.Proxy = nil
+		direct.copies[of] = kept
+		runtime.AddCleanup(platform, dropCopy, of)
 	}
-	return direct.copy
+	return kept
 }
 
-// direct is the last copy that withoutProxy made. Each copy keeps connections of its own, so a program that makes a
-// client for every call would else leave one behind each time.
-var direct struct {
+// direct holds the one copy that withoutProxy makes of each transport, for as long as the transport itself is in use.
+// Each copy keeps connections of its own, so a program that makes a client for every call would else leave one behind
+// each time.
+var direct = struct {
 	sync.Mutex
-	of, copy *http.Transport
+	copies map[weak.Pointer[http.Transport]]*http.Transport
+}{copies: map[weak.Pointer[http.Transport]]*http.Transport{}}
+
+func dropCopy(of weak.Pointer[http.Transport]) {
+	direct.Lock()
+	kept := direct.copies[of]
+	delete(direct.copies, of)
+	direct.Unlock()
+	kept.CloseIdleConnections()
 }
 
 var goVersion = regexp.MustCompile(`\d+\.\d+`)

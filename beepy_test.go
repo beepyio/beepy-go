@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -303,6 +304,61 @@ func TestClientsOfThisMachineShareTheirConnections(t *testing.T) {
 		if connections.Load() != 1 {
 			t.Errorf("the transport %s: 10 clients made %d connections, want 1", name, connections.Load())
 		}
+	}
+}
+
+// Two transports in turn, as in a program that reaches two workspaces in two ways.
+func TestEachTransportHasOneCopyForThisMachine(t *testing.T) {
+	var connections atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, `{"id":"p"}`) }))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			connections.Add(1)
+		}
+	}
+	server.Start()
+	defer server.Close()
+	first, second := &http.Transport{Proxy: http.ProxyFromEnvironment}, &http.Transport{Proxy: http.ProxyFromEnvironment}
+	for range 10 {
+		for _, transport := range []*http.Transport{first, second} {
+			client, err := New(testKey, WithBaseURL(server.URL), WithHTTPClient(&http.Client{Transport: transport}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := client.Posts.Get(t.Context(), "p"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if connections.Load() != 2 {
+		t.Errorf("20 clients of 2 transports made %d connections, want 2", connections.Load())
+	}
+}
+
+// A program that makes a transport for every call must not keep all of them in memory.
+func TestTheCopyOfATransportGoesWithIt(t *testing.T) {
+	count := func() int {
+		direct.Lock()
+		defer direct.Unlock()
+		return len(direct.copies)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, `{"id":"p"}`) }))
+	defer server.Close()
+	before := count()
+	for range 10 {
+		client, err := New(testKey, WithBaseURL(server.URL), WithHTTPClient(&http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment}}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.Posts.Get(t.Context(), "p"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for end := time.Now().Add(5 * time.Second); count() > before && time.Now().Before(end); time.Sleep(time.Millisecond) {
+		runtime.GC()
+	}
+	if left := count() - before; left > 0 {
+		t.Errorf("%d copies of 10 are left", left)
 	}
 }
 
