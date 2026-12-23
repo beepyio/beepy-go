@@ -199,6 +199,39 @@ type transportFunc func(*http.Request) (*http.Response, error)
 
 func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+// The usual stub of a test leaves out what net/http always sets, and http.Client takes that.
+func TestATransportMayLeaveOutTheBody(t *testing.T) {
+	stub := func(answer *http.Response) (*Client, *int) {
+		tries := new(int)
+		return clientOf(t, nil, WithHTTPClient(&http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+			*tries++
+			return answer, nil
+		})})), tries
+	}
+	client, _ := stub(&http.Response{StatusCode: http.StatusNoContent})
+	if err := client.Posts.Retract(t.Context(), "p"); err != nil {
+		t.Errorf("a 204: %v", err)
+	}
+	if answer, err := client.Request(t.Context(), http.MethodGet, "/v1/key", nil); err != nil || answer.Status != http.StatusNoContent || answer.JSON != nil {
+		t.Errorf("a raw 204: %+v, %v", answer, err)
+	}
+	client, tries := stub(&http.Response{StatusCode: http.StatusOK})
+	wantAPIError(t, second(client.Posts.Get(t.Context(), "p")), "http_200")
+	if *tries != 1 {
+		t.Errorf("a 200 was tried %d times, want 1", *tries)
+	}
+	client, tries = stub(&http.Response{StatusCode: http.StatusServiceUnavailable})
+	wantAPIError(t, second(client.Posts.Get(t.Context(), "p")), "http_503")
+	if *tries != 3 {
+		t.Errorf("a 503 was tried %d times, want 3", *tries)
+	}
+	client, tries = stub(nil)
+	wantNetworkError(t, second(client.Posts.Get(t.Context(), "p")), "connection failed")
+	if *tries != 3 {
+		t.Errorf("no answer and no error was tried %d times, want 3", *tries)
+	}
+}
+
 func TestReasonsHoldNoTextOfAnAnswer(t *testing.T) {
 	client := clientOf(t, nil, WithMaxTries(1), WithHTTPClient(&http.Client{
 		Transport: transportFunc(func(*http.Request) (*http.Response, error) {

@@ -192,6 +192,14 @@ func (c *core) roundTrip(request *http.Request) (*answer, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A transport of the caller, such as the stub of a test, may return no answer and no error, or an answer without a
+	// body. As with http.Client, the first is an error and the second an empty body.
+	if response == nil {
+		return nil, errNoAnswer
+	}
+	if response.Body == nil {
+		response.Body = http.NoBody
+	}
 	defer response.Body.Close()
 	if group := response.StatusCode / 100; group == 1 || group == 3 {
 		// Final, whatever the body does. After a switch of the protocol it is the bare connection, and no time limit
@@ -214,7 +222,10 @@ func (c *core) roundTrip(request *http.Request) (*answer, error) {
 	return got, nil
 }
 
-var errUnreadable = errors.New("the body is too large or cannot be unpacked")
+var (
+	errNoAnswer   = errors.New("the transport returned no answer and no error")
+	errUnreadable = errors.New("the body is too large or cannot be unpacked")
+)
 
 // readBody reads and unpacks a body. The error is errUnreadable, or that of the connection.
 func readBody(body io.Reader, encoding string) ([]byte, error) {
