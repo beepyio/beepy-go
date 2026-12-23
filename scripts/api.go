@@ -3,7 +3,8 @@
 
 //go:build ignore
 
-// This program writes api.txt, the list of every public name of the package with its type:
+// This program writes api.txt, the list of every public name with its type: first those of the package beepy, then those
+// of beepytest, each with "beepytest: " in front.
 //
 //	go run scripts/api.go
 //
@@ -26,8 +27,21 @@ import (
 
 func main() {
 	log.SetFlags(0)
+	const module = "github.com/beepyio/beepy-go"
 	files := token.NewFileSet()
-	names, err := filepath.Glob("*.go")
+	sources := importer.ForCompiler(files, "source", nil)
+	lines := linesOf(check(files, sources, module, "."))
+	for _, line := range linesOf(check(files, sources, module+"/beepytest", "beepytest")) {
+		lines = append(lines, "beepytest: "+line)
+	}
+	if err := os.WriteFile("api.txt", []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// check reads the package in a folder.
+func check(files *token.FileSet, sources types.Importer, path, folder string) *types.Package {
+	names, err := filepath.Glob(filepath.Join(folder, "*.go"))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -43,20 +57,17 @@ func main() {
 		parsed = append(parsed, file)
 	}
 	if len(parsed) == 0 {
-		log.Fatal("no Go files here; run it in the root of the repository")
+		log.Fatalf("no Go files in %s; run it in the root of the repository", folder)
 	}
-	config := types.Config{Importer: importer.ForCompiler(files, "source", nil)}
-	pkg, err := config.Check("github.com/beepyio/beepy-go", files, parsed, nil)
+	config := types.Config{Importer: sources}
+	pkg, err := config.Check(path, files, parsed, nil)
 	if err != nil {
 		log.Fatal(err)
 	}
-	lines := linesOf(pkg)
-	slices.Sort(lines)
-	if err := os.WriteFile("api.txt", []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
-		log.Fatal(err)
-	}
+	return pkg
 }
 
+// linesOf returns the public names of a package, sorted.
 func linesOf(pkg *types.Package) []string {
 	text := func(t types.Type) string { return types.TypeString(t, types.RelativeTo(pkg)) }
 	var lines []string
@@ -98,5 +109,6 @@ func linesOf(pkg *types.Package) []string {
 			}
 		}
 	}
+	slices.Sort(lines)
 	return lines
 }

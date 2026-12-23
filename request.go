@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/beepyio/beepy-go/internal/hooks"
 )
 
 // call is one call of the API, whatever the number of its tries.
@@ -100,7 +102,7 @@ func (c *core) send(ctx context.Context, what call) (*answer, int, error) {
 		}
 	}
 	for try := 1; ; try++ {
-		got, isFinal, err := c.exchange(ctx, what, body)
+		got, isFinal, err := c.exchange(hooks.WithTry(ctx, try), what, body)
 		if err == nil {
 			return got, try, nil
 		}

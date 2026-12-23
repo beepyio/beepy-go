@@ -71,6 +71,10 @@ type args struct {
 	Headers    map[string]string `json:"headers"`
 	Payload    string            `json:"payload"`
 
+	Steps []step         `json:"steps"`
+	Type  string         `json:"type"`
+	Data  map[string]any `json:"data"`
+
 	hooks hooks.Hooks // of the call, for what is no client
 }
 
@@ -241,16 +245,23 @@ func answerTo(line []byte) object {
 		heard["wait_s"], heard["next_try"] = wait.Seconds(), nextTry
 		retries = append(retries, heard)
 	})
-	answer := object{"id": m.ID, "ok": err == nil, "retries": retries}
-	if err != nil {
-		answer["error"], answer["extra_keys"] = errorObject(err)
-		return answer
-	}
-	answer["result"], answer["extra_keys"] = written(reflect.ValueOf(result)), extraKeys(result)
-	if v := reflect.Indirect(reflect.ValueOf(result)); v.Kind() == reflect.Struct && v.FieldByName("Replayed").IsValid() {
-		answer["replayed"] = v.FieldByName("Replayed").Bool()
-	}
+	answer := outcomeOf(result, err)
+	answer["id"], answer["retries"] = m.ID, retries
 	return answer
+}
+
+// outcomeOf writes what a call returned.
+func outcomeOf(result any, err error) object {
+	outcome := object{"ok": err == nil}
+	if err != nil {
+		outcome["error"], outcome["extra_keys"] = errorObject(err)
+		return outcome
+	}
+	outcome["result"], outcome["extra_keys"] = written(reflect.ValueOf(result)), extraKeys(result)
+	if v := reflect.Indirect(reflect.ValueOf(result)); v.Kind() == reflect.Struct && v.FieldByName("Replayed").IsValid() {
+		outcome["replayed"] = v.FieldByName("Replayed").Bool()
+	}
+	return outcome
 }
 
 // run makes a client and calls the one method the line names.
@@ -351,6 +362,8 @@ func errorObject(err error) (object, []string) {
 		e["type"] = "config"
 	case errors.As(err, &webhook):
 		e["type"], e["reason"] = "webhook", webhook.Reason
+	case isMistake(err):
+		e["type"] = "mistake"
 	default:
 		e["type"] = "driver"
 	}

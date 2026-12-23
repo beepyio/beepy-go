@@ -467,3 +467,22 @@ type WebhookEvent struct, Run *Run
 type WebhookEvent struct, Timestamp string
 type WebhookEvent struct, Type string
 type WebhookOption func(*Webhook)
+beepytest: func New(t testing.TB) *Fake
+beepytest: func SignedEvent(t testing.TB, secret string, eventType string, data map[string]any) (payload []byte, headers net/http.Header)
+beepytest: method (*Fake) Answer(answers map[string]string)
+beepytest: method (*Fake) Approve()
+beepytest: method (*Fake) Deny()
+beepytest: method (*Fake) Expire()
+beepytest: method (*Fake) Fail(status int, code string)
+beepytest: method (*Fake) NoAnswer()
+beepytest: method (*Fake) NoNetwork()
+beepytest: method (*Fake) Sent() []SentRequest
+beepytest: method (*Fake) SentAsks() []github.com/beepyio/beepy-go.AskCreate
+beepytest: method (*Fake) SentPosts() []github.com/beepyio/beepy-go.PostCreate
+beepytest: type Fake struct
+beepytest: type Fake struct, Client *github.com/beepyio/beepy-go.Client
+beepytest: type SentRequest struct
+beepytest: type SentRequest struct, IdempotencyKey string
+beepytest: type SentRequest struct, JSON any
+beepytest: type SentRequest struct, Method string
+beepytest: type SentRequest struct, Path string

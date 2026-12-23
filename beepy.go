@@ -17,6 +17,8 @@
 // When the context of a call ends, the call stops at once and returns the error of the context.
 //
 // The SDK writes no log. [WithOnRetry] is the way to see a retry.
+//
+// The package beepytest has a client for the tests of your own code, with no network and no API key.
 package beepy
 
 import (
