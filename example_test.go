@@ -103,7 +103,7 @@ func ExampleWebhook_Verify() {
 		}
 
 		wh, err := beepy.NewWebhook(os.Getenv("BEEPY_WEBHOOK_SECRET"))
-		event, err := wh.Verify(rawBody, r.Header) // *beepy.WebhookError
+		event, err := wh.Verify(rawBody, r.Header) // err is a *beepy.WebhookError
 
 		if err != nil {
 			http.Error(w, "not an event of Beepy", http.StatusBadRequest)

@@ -72,7 +72,7 @@ client, err := beepy.NewFromEnv()
 post, err := client.Posts.Create(ctx, &beepy.PostCreate{Title: "Deploy finished", Text: "api v2.4.1 is live"})
 ```
 
-`ctx` is the `context.Context` of your program, such as `context.Background()`. The post reaches your Beepy workspace, not your own app's users. A key for several channels also needs the channel's ID.
+`ctx` is the `context.Context` of your program, such as `context.Background()`. The post reaches your Beepy workspace, not your own app's users. A key for several channels and no default channel also needs `ChannelID`.
 
 ## Ask and wait for the answer
 
@@ -108,12 +108,12 @@ Beepy signs every webhook event. Check the raw body before you parse it. An even
 
 ```go
 wh, err := beepy.NewWebhook(os.Getenv("BEEPY_WEBHOOK_SECRET"))
-event, err := wh.Verify(rawBody, r.Header)  // *beepy.WebhookError
+event, err := wh.Verify(rawBody, r.Header)  // err is a *beepy.WebhookError
 ```
 
 ## Errors and retries
 
-Calls are tried up to 3 times with the same idempotency key when another try can help. A quota and other `4xx` errors come back at once. When no answer came, the error is a `*beepy.NetworkError`.
+Calls are tried up to 3 times with the same idempotency key when another try can help. A quota and other `4xx` errors come back at once. When the API sends no response, as after a timeout, the error is a `*beepy.NetworkError`.
 
 ```go
 post, err := client.Posts.Create(ctx, &beepy.PostCreate{Title: "Deploy finished"})
@@ -166,4 +166,4 @@ Go 1.26 and 1.27. An old version is dropped only in a minor release. While the v
 - **Help:** [Beepy support](https://beepy.io/support) for your account or delivery; [issues](https://github.com/beepyio/beepy-go/issues) for a bug in this SDK.
 - **Security:** report problems privately, as [`SECURITY.md`](https://github.com/beepyio/beepy-go/blob/main/SECURITY.md) describes.
 - **Privacy and terms:** [Privacy Policy](https://beepy.io/privacy) · [Terms of Service](https://beepy.io/terms)
-- **License:** [MIT](https://github.com/beepyio/beepy-go/blob/main/LICENSE). The Beepy name and logos are trademarks of Joystery Ltd and are not covered by it. The Go logo is a trademark of Google. Not affiliated with Beepy.
+- **License:** [MIT](https://github.com/beepyio/beepy-go/blob/main/LICENSE). The Beepy name and logos are trademarks of Joystery Ltd and are not covered by it. The Go logo is a trademark of Google. Beepy is not affiliated with Google.
