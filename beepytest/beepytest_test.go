@@ -9,11 +9,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -426,6 +428,43 @@ func TestAWriteOnAnUnknownIDIsAccepted(t *testing.T) {
 	}
 }
 
+// The API never leaves the post of an ask or a run out, so code may resolve it.
+func TestAnAskAndARunHaveAPost(t *testing.T) {
+	ctx := t.Context()
+	fake := beepytest.New(t)
+	fake.Approve()
+	seen := map[string]string{}
+	note := func(name, postID string, err error) {
+		t.Helper()
+		if other, ok := seen[postID]; postID == "" || ok || err != nil {
+			t.Errorf("%s: the post is %q, that of %q; %v", name, postID, other, err)
+		}
+		seen[postID] = name
+	}
+	ask, err := fake.Client.Asks.Create(ctx, yesOrNo("Ship it?"))
+	note("an ask", ask.PostID, err)
+	if read, err := fake.Client.Asks.Get(ctx, ask.ID); err != nil || read.PostID != ask.PostID {
+		t.Errorf("the ask read again: %+v, %v", read, err)
+	}
+	if post, err := fake.Client.Posts.Resolve(ctx, ask.PostID); err != nil || post.ID != ask.PostID {
+		t.Errorf("the post of the ask: %+v, %v", post, err)
+	}
+	run, err := fake.Client.Runs.Start(ctx, &beepy.RunStart{RunKey: "nightly", Title: "Backup"})
+	note("a run", run.PostID, err)
+	if ended, err := fake.Client.Runs.End(ctx, run.ID, &beepy.RunEnd{}); err != nil || ended.PostID != run.PostID {
+		t.Errorf("the run at its end: %+v, %v", ended, err)
+	}
+	unknownAsk, err := fake.Client.Asks.Cancel(ctx, "a1")
+	note("an ask of the user's own data", unknownAsk.PostID, err)
+	unknownRun, err := fake.Client.Runs.End(ctx, "r1", &beepy.RunEnd{})
+	note("a run of the user's own data", unknownRun.PostID, err)
+	post, err := fake.Client.Posts.Create(ctx, &beepy.PostCreate{Title: "Deployed"})
+	note("a post", post.ID, err)
+	if want := "00000000-0000-7000-8000-000000000003"; post.ID != want {
+		t.Errorf("the third thing that was made has the ID %q, want %q", post.ID, want)
+	}
+}
+
 // What was sent comes back as the types of the SDK, and a large number unchanged.
 func TestWhatWasSent(t *testing.T) {
 	const large = 9007199254740993 // a float64 cannot hold it
@@ -497,6 +536,54 @@ func TestNoRealTimePasses(t *testing.T) {
 	}
 }
 
+// However long the limit is, a wait takes a few steps. The context only ends a test that would run for hours.
+func TestAVeryLongWaitTakesNoRealTime(t *testing.T) {
+	for name, script := range map[string]func(*beepytest.Fake) (askID string){
+		"nobody answers": func(fake *beepytest.Fake) string {
+			fake.NoAnswer()
+			ask, err := fake.Client.Asks.Create(t.Context(), yesOrNo("Ship it?"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return ask.ID
+		},
+		"nobody answers, after many reads": func(fake *beepytest.Fake) string {
+			fake.NoAnswer()
+			ask, err := fake.Client.Asks.Create(t.Context(), yesOrNo("Ship it?"))
+			for range 100 {
+				if err == nil {
+					_, err = fake.Client.Asks.Wait(t.Context(), ask.ID)
+				}
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			return ask.ID
+		},
+		"the API is down": func(fake *beepytest.Fake) string {
+			fake.Fail(503, "unavailable")
+			return "a1"
+		},
+	} {
+		for _, limit := range []time.Duration{10 * time.Minute, 365 * 24 * time.Hour, math.MaxInt64} {
+			t.Run(name+" "+limit.String(), func(t *testing.T) {
+				fake := beepytest.New(t)
+				id := script(fake)
+				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+				defer cancel()
+				result, err := fake.Client.Asks.WaitForAnswer(ctx, id, beepy.WithWaitTimeout(limit))
+				if id == "a1" {
+					if e, ok := errors.AsType[*beepy.APIError](err); !ok || e.Status != 503 {
+						t.Errorf("got %v, want the 503", err)
+					}
+				} else if err != nil || result.End != beepy.WaitEndOpen || result.Ask.RetryAfterS == nil || *result.Ask.RetryAfterS != 30 {
+					t.Errorf("got %+v, %v, want an open ask that says 30 s", result, err)
+				}
+			})
+		}
+	}
+}
+
 func TestAContextThatHasEndedEndsTheCall(t *testing.T) {
 	fake := beepytest.New(t)
 	ended, cancel := context.WithCancel(t.Context())
@@ -507,11 +594,29 @@ func TestAContextThatHasEndedEndsTheCall(t *testing.T) {
 	if sent := fake.Sent(); len(sent) != 0 {
 		t.Errorf("it was sent: %+v", sent)
 	}
-	fake.NoAnswer()
-	short, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+
+	// During a wait: a wait of the fake takes no time, so the context ends at one of its reads.
+	during, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if _, err := fake.Client.Asks.CreateAndWait(short, yesOrNo("Ship it?"), beepy.WithWaitTimeout(1<<62)); !errors.Is(err, context.DeadlineExceeded) {
+	fake = beepytest.New(&endsAContext{TB: t, atRequest: 4, end: cancel})
+	fake.NoAnswer()
+	if _, err := fake.Client.Asks.CreateAndWait(during, yesOrNo("Ship it?")); !errors.Is(err, context.Canceled) {
 		t.Errorf("a wait: %v", err)
+	}
+}
+
+// endsAContext ends a context at one of the requests of a fake, which calls Helper at the start of each.
+type endsAContext struct {
+	testing.TB
+	atRequest int
+	end       func()
+}
+
+func (e *endsAContext) Helper() {
+	if pc, _, _, ok := runtime.Caller(1); ok && strings.HasSuffix(runtime.FuncForPC(pc).Name(), ".RoundTrip") {
+		if e.atRequest--; e.atRequest == 0 {
+			e.end()
+		}
 	}
 }
 

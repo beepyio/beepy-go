@@ -20,7 +20,9 @@
 // has its line can still be read.
 //
 // Sending and resolving posts, reporting runs and canceling asks need no line. What comes back has the fields that were
-// sent, an ID that counts up and a fixed time; a field that your code did not send is empty.
+// sent, made-up IDs that count up and a fixed time; a field that your code did not send is empty.
+//
+// A line that no ask took is not reported. Check [Fake.SentAsks] too, so that code which sends no ask fails the test.
 //
 // # Mistakes
 //
@@ -31,7 +33,8 @@
 //
 // # What it does not play
 //
-// The fake does not check what the API checks: limits, permissions, channels and the fields of a request. It plays no
+// The fake does not check what the API checks: limits, permissions, channels and the fields of a request. Only an ask
+// without a title or without questions is an error here too, an [*beepy.APIError] with another code. It plays no
 // lists, no second call with the same idempotency key or run key, and no answer of a stand-in. For these, use a test key
 // with the real API, or a normal client with [beepy.WithBaseURL] at a server of your own.
 package beepytest
@@ -67,6 +70,7 @@ const (
 	expiresAt = "2026-01-02T00:00:00Z"
 
 	retryAfterS = 30 // of an ask that is still pending
+	shortWaits  = 10 // how many wait calls for one ask take no time
 
 	reasonNoNetwork = "no such host"
 	reasonMistake   = "the test has a mistake; the test log names it"
@@ -79,17 +83,19 @@ type Fake struct {
 
 	t testing.TB
 
-	mu      sync.Mutex
-	now     time.Time
-	lines   []line   // the ask lines nobody has taken yet
-	failure *failure // nil: none
-	mistake string   // the first one; empty: none
-	sent    []SentRequest
-	lastID  int
-	asks    map[string]*ask
-	posts   map[string]*beepy.Post
-	runs    map[string]*beepy.Run // by ID
-	runKeys map[string]*beepy.Run // the newest run with each run key
+	mu         sync.Mutex
+	now        time.Time
+	lines      []line   // the ask lines nobody has taken yet
+	failure    *failure // nil: none
+	mistake    string   // the first one; empty: none
+	sent       []SentRequest
+	lastID     int
+	lastPostID int
+	waits      map[string]int // how many wait calls each ask got
+	asks       map[string]*ask
+	posts      map[string]*beepy.Post
+	runs       map[string]*beepy.Run // by ID
+	runKeys    map[string]*beepy.Run // the newest run with each run key
 }
 
 // line is an ask line of the script.
@@ -132,7 +138,8 @@ func New(t testing.TB) *Fake {
 	}
 	f := &Fake{
 		t: t, now: start,
-		asks: map[string]*ask{}, posts: map[string]*beepy.Post{}, runs: map[string]*beepy.Run{}, runKeys: map[string]*beepy.Run{},
+		waits: map[string]int{},
+		asks:  map[string]*ask{}, posts: map[string]*beepy.Post{}, runs: map[string]*beepy.Run{}, runKeys: map[string]*beepy.Run{},
 	}
 	f.Client, err = beepy.New(apiKey, beepy.WithBaseURL(address), beepy.WithHTTPClient(&http.Client{Transport: network{f}}))
 	if err != nil {
@@ -358,6 +365,9 @@ func (f *Fake) answerTo(request *http.Request, body []byte) answer {
 		f.sent = append(f.sent, SentRequest{request.Method, path, decoded[any](body), request.Header.Get("Idempotency-Key")})
 	}
 	operation, id := operationOf(request.Method, path)
+	if operation == "GET asks/{id}/wait" {
+		f.hold(id)
+	}
 	if f.failure != nil && len(f.lines) == 0 && !f.isReadOfOwnLine(operation, id) {
 		return f.failure.answer()
 	}
@@ -399,6 +409,15 @@ func (f *Fake) answerTo(request *http.Request, body []byte) answer {
 	return answer{}
 }
 
+// hold moves the clock during a wait call, as the API holds such a call open. The first calls for an ask take no time.
+// Then each takes twice as long as the one before, so a wait of any length ends after a few of them.
+func (f *Fake) hold(askID string) {
+	f.waits[askID]++
+	if more := f.waits[askID] - shortWaits; more > 0 {
+		f.now = f.now.Add(retryAfterS * time.Second << min(more, 28)) // 28: more is no time.Duration
+	}
+}
+
 // operationOf names what a request does, such as "GET posts/{id}", and the ID in its path.
 func operationOf(method, path string) (operation, id string) {
 	parts := strings.Split(strings.TrimPrefix(path, "/v1/"), "/")
@@ -428,6 +447,12 @@ func (f *Fake) newID() string {
 	return fmt.Sprintf("00000000-0000-7000-8000-%012d", f.lastID)
 }
 
+// newPostID makes the ID of the post that shows an ask or a run.
+func (f *Fake) newPostID() string {
+	f.lastPostID++
+	return fmt.Sprintf("00000000-0000-7000-9000-%012d", f.lastPostID)
+}
+
 func (f *Fake) createPost(sent beepy.PostCreate) answer {
 	post := &beepy.Post{
 		ID: f.newID(), ChannelID: orNil(sent.ChannelID), Sender: beepy.Sender{Type: "api_key", Name: "Test key"},
@@ -455,7 +480,7 @@ func (f *Fake) resolvePost(id string) answer {
 
 func (f *Fake) createAsk(sent beepy.AskCreate) answer {
 	made := &ask{line: f.takeLine(), Ask: beepy.Ask{
-		ID: f.newID(), ChannelID: orNil(sent.ChannelID), Kind: sent.Kind, Title: sent.Title, Text: orNil(sent.Text),
+		ID: f.newID(), PostID: f.newPostID(), ChannelID: orNil(sent.ChannelID), Kind: sent.Kind, Title: sent.Title, Text: orNil(sent.Text),
 		Questions: sent.Questions, Ref: orNil(sent.Ref), Metadata: sent.Metadata, Tags: orEmpty(sent.Tags),
 		Tone: cmp.Or(sent.Tone, beepy.ToneNeutral), CallbackEndpointID: orNil(sent.CallbackEndpointID),
 		Status: beepy.AskStatusPending, ExpiresAt: expiresAt, CreatedAt: createdAt,
@@ -467,7 +492,7 @@ func (f *Fake) createAsk(sent beepy.AskCreate) answer {
 func (f *Fake) cancelAsk(id string) answer {
 	known := f.asks[id]
 	if known == nil {
-		known = &ask{Ask: beepy.Ask{ID: id}} // of the user's own data
+		known = &ask{Ask: beepy.Ask{ID: id, PostID: f.newPostID()}} // of the user's own data
 		f.asks[id] = known
 	}
 	known.isCancelled = true
@@ -549,7 +574,7 @@ func (f *Fake) answersOf(of *ask) map[string]beepy.AnswerValue {
 
 func (f *Fake) startRun(sent beepy.RunStart) answer {
 	run := &beepy.Run{
-		ID: f.newID(), ChannelID: sent.ChannelID, RunKey: sent.RunKey, Title: sent.Title, Status: beepy.RunStatusRunning, Seq: 1,
+		ID: f.newID(), PostID: f.newPostID(), ChannelID: sent.ChannelID, RunKey: sent.RunKey, Title: sent.Title, Status: beepy.RunStatusRunning, Seq: 1,
 		StepCount: orNil(sent.StepCount), StepLabel: orNil(sent.StepLabel), StartedAt: createdAt,
 	}
 	f.runs[run.ID], f.runKeys[run.RunKey] = run, run
@@ -574,7 +599,7 @@ func (f *Fake) updateRun(name string, update beepy.RunUpdate) answer {
 func (f *Fake) endRun(name string, end beepy.RunEnd) answer {
 	run := f.runOf(name)
 	if run == nil {
-		run = &beepy.Run{ID: name} // of the user's own data
+		run = &beepy.Run{ID: name, PostID: f.newPostID()} // of the user's own data
 	}
 	run.Seq++
 	run.Status = beepy.RunStatus(cmp.Or(end.Result, beepy.RunResultSucceeded))
