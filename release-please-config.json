@@ -27,8 +27,7 @@
           "type": "generic",
           "path": "version.go"
         }
-      ],
-      "release-as": "0.1.0"
+      ]
     }
   }
 }
