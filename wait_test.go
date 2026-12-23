@@ -205,6 +205,11 @@ func TestAnotherAskIsNoAnswer(t *testing.T) {
 						io.WriteString(w, `{"id":"ask-a",`+fieldsOfAskX+`,"status":"pending"}`)
 						return
 					}
+					if strings.HasSuffix(name, "the last read") && strings.HasSuffix(r.URL.Path, "/wait") {
+						// The time limit is over at once, but this call may still get here where timers are coarse.
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
+					}
 					reads++
 					io.WriteString(w, `{`+id+approved+`}`)
 				})
