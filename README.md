@@ -56,7 +56,7 @@ client, err := beepy.NewFromEnv()
 post, err := client.Posts.Create(ctx, &beepy.PostCreate{Title: "Deploy finished", Text: "api v2.4.1 is live"})
 ```
 
-`ctx` is the `context.Context` of your program, such as `context.Background()`. The post reaches your Beepy workspace, not your own app's users. A key for several channels and no default channel also needs `ChannelID`.
+`ctx` is the `context.Context` of your program, such as `context.Background()`. The post reaches your Beepy workspace, not your own app's users. To reach your app's own users, with their consent, there is [Beepy Connect](https://docs.beepy.io/connect). A key for several channels and no default channel also needs `ChannelID`.
 
 ## Ask and wait for the answer
 
@@ -70,6 +70,8 @@ result, err := client.Asks.CreateAndWait(ctx, &beepy.AskCreate{
 }, beepy.WithWaitTimeout(10*time.Minute))
 if err == nil && result.Approved() { /* deploy */ }
 ```
+
+Asks need a paid plan (Pro or higher).
 
 `Approved()` is true only for **Approve**. Deny, no answer, an expired or canceled ask: all false. A stand-in's answer and a test key's answer count too: check `AnsweredAs` and `Source` in `result.Ask.Answer` when they must not.
 

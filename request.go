@@ -128,7 +128,13 @@ func (c *core) exchange(ctx context.Context, what call, body []byte) (got *answe
 	if err != nil {
 		return nil, true, err
 	}
+	if c.hasSilentConnection.Swap(false) {
+		c.closeIdleConnections()
+	}
 	got, err = c.roundTrip(request)
+	if err != nil && limited.Err() == context.DeadlineExceeded {
+		c.hasSilentConnection.Store(true)
+	}
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return nil, true, ctx.Err()
@@ -176,6 +182,15 @@ func (c *core) newRequest(ctx context.Context, what call, body []byte) (*http.Re
 		request.Header.Set("Accept-Encoding", "gzip")
 	}
 	return request, nil
+}
+
+// closeIdleConnections makes the next request open a new connection. One that let a time limit pass may be dead without
+// a sign, as after a change of the network; over HTTP/2, net/http would send every later request on it too. This stands
+// before the next request and not right behind the failed one, which the connection still counts for a moment.
+func (c *core) closeIdleConnections() {
+	if transport, ok := c.roundTripper().(interface{ CloseIdleConnections() }); ok {
+		transport.CloseIdleConnections()
+	}
 }
 
 func (c *core) roundTripper() http.RoundTripper {

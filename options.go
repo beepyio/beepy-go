@@ -61,6 +61,10 @@ func WithOnRetry(hear func(err error, wait time.Duration, nextTry int)) ClientOp
 // its own time limits. The SDK asks for packed answers and unpacks them itself, so a transport of yours that reads the
 // answers, such as one that logs them, sees packed bytes.
 //
+// When a time limit passes, the connection may be dead without a sign. The SDK then calls CloseIdleConnections of the
+// transport, when it has such a method, so that the next request opens a new one. A transport of yours that wraps
+// another should pass that call on.
+//
 // For an API address on this machine the proxy of an [http.Transport] is not used either: the SDK then works with a
 // copy of the transport, made for the first such client. A later change of the transport does not reach that copy, and
 // neither does its CloseIdleConnections.
