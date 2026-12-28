@@ -25,7 +25,7 @@ type PostCreate struct {
 	// ExpiresIn is in seconds.
 	ExpiresIn int `json:"expires_in,omitzero"`
 	// Body is a text, or a value that is sent as JSON. A []byte is refused, because it would arrive as base64: use
-	// string(b) for a text and json.RawMessage(b) for JSON.
+	// string(b) for a text and json.RawMessage(b) for JSON. An error or a *bytes.Buffer would arrive as {}: use its text.
 	Body     any      `json:"body,omitzero"`
 	BodyType BodyType `json:"body_type,omitzero"` // left out, the API works it out from the body
 	Language string   `json:"language,omitzero"`  // of the code, only with BodyTypeCode
@@ -89,7 +89,7 @@ type AskCreate struct {
 	Tags               []string       `json:"tags,omitzero"`                 // up to 5 short labels
 	Tone               Tone           `json:"tone,omitzero"`                 // its meaning, shown as a color
 	// Body is a text, or a value that is sent as JSON. A []byte is refused, because it would arrive as base64: use
-	// string(b) for a text and json.RawMessage(b) for JSON.
+	// string(b) for a text and json.RawMessage(b) for JSON. An error or a *bytes.Buffer would arrive as {}: use its text.
 	Body     any      `json:"body,omitzero"`
 	BodyType BodyType `json:"body_type,omitzero"` // left out, the API works it out from the body
 	Language string   `json:"language,omitzero"`  // of the code, only with BodyTypeCode
@@ -155,7 +155,7 @@ type RunEnd struct {
 	Text   string    `json:"text,omitzero"`   // the text of the end
 	URL    string    `json:"url,omitzero"`    // the main link, https only
 	// Body is a text, or a value that is sent as JSON. A []byte is refused, because it would arrive as base64: use
-	// string(b) for a text and json.RawMessage(b) for JSON.
+	// string(b) for a text and json.RawMessage(b) for JSON. An error or a *bytes.Buffer would arrive as {}: use its text.
 	Body     any      `json:"body,omitzero"`
 	BodyType BodyType `json:"body_type,omitzero"` // left out, the API works it out from the body
 	Language string   `json:"language,omitzero"`  // of the code, only with BodyTypeCode
