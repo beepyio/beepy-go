@@ -30,6 +30,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"weak"
 
@@ -69,6 +70,8 @@ type core struct {
 	transport     http.RoundTripper // nil: http.DefaultTransport
 	given         http.RoundTripper // as the caller gave it; held because its copy, see withoutProxy, goes when it goes
 	hooks         hooks.Hooks
+
+	hasSilentConnection *atomic.Bool // a time limit has passed on it since the last request
 }
 
 func init() {
@@ -130,6 +133,8 @@ func New(apiKey string, opts ...ClientOption) (*Client, error) {
 		transport:     transport,
 		given:         config.httpClient.Transport,
 		hooks:         hooks.Real(),
+
+		hasSilentConnection: new(atomic.Bool),
 	}
 	return &Client{
 		Key:      &KeyService{c},
