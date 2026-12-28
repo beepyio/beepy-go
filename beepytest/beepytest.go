@@ -20,7 +20,8 @@
 // has its line can still be read.
 //
 // Sending and resolving posts, reporting runs and canceling asks need no line. What comes back has the fields that were
-// sent, made-up IDs that count up and a fixed time; a field that your code did not send is empty.
+// sent, made-up IDs that count up and a fixed time; a field that your code did not send is empty. An ask shows the
+// Details that were sent, so a test can also check what a yes is for.
 //
 // A line that no ask took is not reported. Check [Fake.SentAsks] too, so that code which sends no ask fails the test.
 //
@@ -481,7 +482,7 @@ func (f *Fake) resolvePost(id string) answer {
 func (f *Fake) createAsk(sent beepy.AskCreate) answer {
 	made := &ask{line: f.takeLine(), Ask: beepy.Ask{
 		ID: f.newID(), PostID: f.newPostID(), ChannelID: orNil(sent.ChannelID), Kind: sent.Kind, Title: sent.Title, Text: orNil(sent.Text),
-		Questions: sent.Questions, Ref: orNil(sent.Ref), Metadata: sent.Metadata, Tags: orEmpty(sent.Tags),
+		Details: detailsOf(sent.Details), Questions: sent.Questions, Ref: orNil(sent.Ref), Metadata: sent.Metadata, Tags: orEmpty(sent.Tags),
 		Tone: cmp.Or(sent.Tone, beepy.ToneNeutral), CallbackEndpointID: orNil(sent.CallbackEndpointID),
 		Status: beepy.AskStatusPending, ExpiresAt: expiresAt, CreatedAt: createdAt,
 	}}
@@ -605,6 +606,18 @@ func (f *Fake) endRun(name string, end beepy.RunEnd) answer {
 	run.Status = beepy.RunStatus(cmp.Or(end.Result, beepy.RunResultSucceeded))
 	run.ResultText, run.EndedAt = orNil(end.Text), beepy.Ptr(createdAt)
 	return answer{http.StatusOK, run}
+}
+
+// detailsOf returns the details of an ask as they are shown; nil when none were sent.
+func detailsOf(sent beepy.AskDetailsInput) *beepy.AskDetails {
+	if sent == (beepy.AskDetailsInput{}) {
+		return nil
+	}
+	return &beepy.AskDetails{
+		Runs: sent.Runs, RunsKind: orNil(sent.RunsKind), About: orNil(sent.About), Where: orNil(sent.Where), Changes: orNil(sent.Changes),
+		Checks: orNil(sent.Checks), Permanent: sent.Permanent, Tied: sent.Tied, HiddenParts: *cmp.Or(sent.HiddenParts, new(int)),
+		Replaces: orNil(sent.Replaces),
+	}
 }
 
 func linksOf(sent []beepy.PostLinkInput) []beepy.PostLink {

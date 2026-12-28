@@ -240,6 +240,8 @@ type Ask struct {
 	Kind               string         `json:"kind"`                 // what it is about, such as "deploy"
 	Title              string         `json:"title"`                // the first line
 	Text               *string        `json:"text"`                 // the text under the title
+	Details            *AskDetails    `json:"details"`              // what a yes starts; nil when none were sent
+	Changed            *AskChange     `json:"changed"`              // set when a newer ask has taken its place
 	Questions          []AskQuestion  `json:"questions"`            // 1 to 4 questions, answered together
 	Ref                *string        `json:"ref"`                  // your own ID, as you sent it
 	Metadata           map[string]any `json:"metadata"`             // your own data, as you sent it; a number is a json.Number
@@ -260,6 +262,27 @@ type Ask struct {
 	// Replayed says that an earlier call with the same key of yours, given by [WithIdempotencyKey], made the ask and this
 	// one did nothing new. After a retry it can also be an earlier try of this call. Without a key of yours it is false.
 	Replayed bool `json:"-"`
+}
+
+// AskDetails is what an ask shows of the thing that a yes starts.
+type AskDetails struct {
+	Runs        string  `json:"runs"`         // the command, commit, query or payment, letter for letter
+	RunsKind    *string `json:"runs_kind"`    // what Runs is, such as "command"
+	About       *string `json:"about"`        // a line that explains it
+	Where       *string `json:"where"`        // the place it runs in
+	Changes     *string `json:"changes"`      // what it changes
+	Checks      *string `json:"checks"`       // what was checked before
+	Permanent   bool    `json:"permanent"`    // it cannot be undone
+	Tied        bool    `json:"tied"`         // the sender promised to start only this, once
+	HiddenParts int     `json:"hidden_parts"` // how many secrets stand as … in Runs
+	Replaces    *string `json:"replaces"`     // the ID of the older ask that this one replaces
+}
+
+// AskChange says that a newer ask has taken the place of an ask.
+type AskChange struct {
+	At    string  `json:"at"`     // when
+	Now   *string `json:"now"`    // what the newer ask runs
+	AskID string  `json:"ask_id"` // names the newer ask
 }
 
 // WaitResult is an ask after a wait for its answer, and how the wait ended.
@@ -452,6 +475,11 @@ type Problem struct {
 	Surface     *string      `json:"surface"`       // what is switched off for now
 	Scope       *string      `json:"scope"`         // "global" or "workspace", with Surface
 	Ask         *Ask         `json:"ask"`           // the ask, when it can no longer be changed
+
+	Platform      *string `json:"platform"`       // of an app that is too old: which one
+	MinVersion    *string `json:"min_version"`    // the oldest version that still works
+	LatestVersion *string `json:"latest_version"` // the newest version
+	StoreURL      *string `json:"store_url"`      // where to get it
 
 	Extra map[string]json.RawMessage `json:"-"` // the fields this version of the SDK does not know
 }

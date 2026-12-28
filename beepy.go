@@ -10,6 +10,7 @@
 // A failed call returns one of these errors, to be told apart with [errors.As]:
 //
 //   - [*APIError]: the API answered with an error. Its Code says which.
+//   - [*DetailsError]: an ask does not show the Details that were sent, and was canceled.
 //   - [*NetworkError]: there was no HTTP answer.
 //   - [*ConfigError]: an option or an argument is wrong; nothing was sent.
 //   - [*WebhookError]: the check of a webhook event failed. Only [NewWebhook] and [Webhook.Verify] return it.

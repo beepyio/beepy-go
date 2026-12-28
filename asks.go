@@ -5,16 +5,24 @@ package beepy
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 )
+
+// takeBackTimeout is the time limit of the cancel of an ask with other details, all its tries together.
+const takeBackTimeout = 10 * time.Second
 
 // AsksService sends asks and reads their answers. It is the field Asks of a [Client].
 type AsksService struct{ core *core }
 
 // Create sends an ask and returns at once, without waiting for the answer. It takes [WithIdempotencyKey]. When another
 // ask comes back than the one that was sent, the error is an [*APIError].
+//
+// With Details, the ask must show exactly what was sent. When it does not, it is canceled and the error is a
+// [*DetailsError] with that ask. This cancel takes 10 seconds at most, also when ctx has ended.
 func (s *AsksService) Create(ctx context.Context, ask *AskCreate, opts ...CallOption) (*Ask, error) {
 	key, err := optionsOfWrite(opts)
 	if err != nil {
@@ -30,6 +38,9 @@ func (s *AsksService) create(ctx context.Context, ask *AskCreate, key idempotenc
 	if err := checkNoBytes("AskCreate.Body", ask.Body); err != nil {
 		return nil, err
 	}
+	if err := checkDetails(ask.Details); err != nil {
+		return nil, err
+	}
 	got, _, err := s.core.send(ctx, call{method: http.MethodPost, path: "/v1/asks", body: ask, idempotencyKey: key.text})
 	if err != nil {
 		return nil, err
@@ -42,7 +53,30 @@ func (s *AsksService) create(ctx context.Context, ask *AskCreate, key idempotenc
 		return nil, newAPIError(got, nil)
 	}
 	created.Replayed = got.isReplayed(key)
+	if !showsDetails(created.Details, ask.Details) {
+		id := newAPIError(got, nil).RequestID
+		return nil, &DetailsError{got.status, codeDetailsNotShown, id, *s.takeBack(ctx, created)}
+	}
 	return created, nil
+}
+
+// takeBack cancels a pending ask that nobody may say yes to, and returns it as it is then. It makes its tries whatever
+// the client is set to, and also when the context of the caller has ended.
+func (s *AsksService) takeBack(ctx context.Context, ask *Ask) *Ask {
+	if ask.Status != AskStatusPending {
+		return ask
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), takeBackTimeout)
+	defer cancel()
+	ended, err := s.one(ctx, ask.ID, call{method: http.MethodDelete, isOwn: true})
+	if e, ok := errors.AsType[*APIError](err); ok && e.Problem != nil && e.Problem.Ask != nil {
+		ended = e.Problem.Ask // it was too late
+	}
+	if ended == nil || !strings.EqualFold(ended.ID, ask.ID) || ended.Status == "" {
+		return ask
+	}
+	ended.Replayed = ask.Replayed
+	return ended
 }
 
 // isSameAsk says whether the ask that came back is the one that was sent: its title, and the keys of its questions and
