@@ -6,7 +6,11 @@ package beepy
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -135,5 +139,122 @@ func TestAConnectionThatWentSilentIsLeftWhenTheContextRunsOut(t *testing.T) {
 	time.Sleep(50 * time.Millisecond) // for net/http to end the request that was given up
 	if err := send(10 * time.Second); err != nil || way.connections() != 2 {
 		t.Errorf("got %v with %d connections, want no error with 2", err, way.connections())
+	}
+}
+
+// A connection that other calls still wait on is never idle, so closing the idle ones does not end it.
+func TestAConnectionThatWentSilentIsLeftWhileOtherCallsWaitOnIt(t *testing.T) {
+	server, _ := httpsServer(t)
+	way := wayTo(t, server.Listener.Addr().String())
+	client, err := New(testKey, WithBaseURL("https://"+way.address), WithHTTPClient(server.Client()), WithTimeout(300*time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.core.hooks.Sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
+	if _, err := client.Key.Get(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for round := range 3 {
+		way.fade()
+		waiting, stop := context.WithCancel(t.Context())
+		var others sync.WaitGroup
+		for range 3 {
+			others.Go(func() { client.Asks.Wait(waiting, "an-ask") }) // each for 35 s
+		}
+		time.Sleep(50 * time.Millisecond)
+		_, err := client.Posts.Create(t.Context(), &PostCreate{Title: "x"})
+		stop()
+		others.Wait()
+		if err != nil {
+			t.Fatalf("round %d: the post is lost: %v", round, err)
+		}
+		if got := way.connections(); got != round+2 {
+			t.Errorf("round %d: %d connections, want %d", round, got, round+2)
+		}
+	}
+}
+
+// A connection that let a time limit pass may be only slow. What runs on it must go on.
+func TestOtherCallsOnASlowConnectionGoOn(t *testing.T) {
+	release := make(chan struct{})
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/wait") {
+			<-release
+			io.WriteString(w, `{"id":"a","status":"answered"}`)
+			return
+		}
+		<-r.Context().Done()
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	way := wayTo(t, server.Listener.Addr().String())
+	client, err := New(testKey, WithBaseURL("https://"+way.address), WithHTTPClient(server.Client()),
+		WithTimeout(300*time.Millisecond), WithMaxTries(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan error)
+	go func() {
+		_, err := client.Asks.Wait(t.Context(), "a")
+		waited <- err
+	}()
+	time.Sleep(100 * time.Millisecond)
+	const calls = 20
+	var others sync.WaitGroup
+	for range calls { // all on the connection of the wait, and all end at about the same time
+		others.Go(func() { client.Posts.Get(t.Context(), "p") })
+	}
+	others.Wait()
+	client.Posts.Get(t.Context(), "p")
+	if got := way.connections(); got != 2 {
+		t.Errorf("%d connections, want 2: one for all calls that failed on the first", got)
+	}
+	close(release)
+	if err := <-waited; err != nil {
+		t.Errorf("the wait was cut off: %v", err)
+	}
+}
+
+// A call that fails late, on the connection that was left before, says nothing of the new one.
+func TestALateFailureOnTheOldConnectionKeepsTheNewOne(t *testing.T) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/key" {
+			io.WriteString(w, `{"id":"k"}`)
+			return
+		}
+		<-r.Context().Done()
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	way := wayTo(t, server.Listener.Addr().String())
+	client, err := New(testKey, WithBaseURL("https://"+way.address), WithHTTPClient(server.Client()), WithMaxTries(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := func() {
+		t.Helper()
+		if _, err := client.Key.Get(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key()
+	late := make(chan error)
+	go func() {
+		_, err := client.Asks.wait(t.Context(), "a", 900*time.Millisecond)
+		late <- err
+	}()
+	time.Sleep(100 * time.Millisecond)
+	if _, err := client.Asks.wait(t.Context(), "a", 200*time.Millisecond); err == nil {
+		t.Fatal("the first call has an answer")
+	}
+	key() // on the new connection
+	if err := <-late; err == nil {
+		t.Fatal("the late call has an answer")
+	}
+	key()
+	if got := way.connections(); got != 2 {
+		t.Errorf("%d connections, want 2", got)
 	}
 }

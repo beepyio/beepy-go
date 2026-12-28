@@ -9,15 +9,18 @@ import (
 	"cmp"
 	"compress/gzip"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
 	"math"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"reflect"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/beepyio/beepy-go/internal/hooks"
@@ -124,16 +127,22 @@ func (c *core) send(ctx context.Context, what call) (*answer, int, error) {
 func (c *core) exchange(ctx context.Context, what call, body []byte) (got *answer, isFinal bool, err error) {
 	limited, cancel := context.WithTimeout(ctx, cmp.Or(what.timeout, c.timeout))
 	defer cancel()
-	request, err := c.newRequest(limited, what, body)
+	transport := c.roundTripper()
+	var isShared atomic.Bool
+	request, err := c.newRequest(withConnection(limited, &isShared), transport, what, body)
 	if err != nil {
 		return nil, true, err
 	}
-	if c.hasSilentConnection.Swap(false) {
-		c.closeIdleConnections()
+	if silent := c.silent.Swap(nil); silent != nil {
+		closeIdleConnections(*silent)
 	}
-	got, err = c.roundTrip(request)
-	if err != nil && limited.Err() == context.DeadlineExceeded {
-		c.hasSilentConnection.Store(true)
+	got, err = roundTrip(transport, request)
+	isSilent := err != nil && limited.Err() == context.DeadlineExceeded
+	if isSilent && isShared.Load() {
+		c.leave(transport)
+	}
+	if isSilent || c.hasLeft(transport) {
+		c.silent.Store(&transport)
 	}
 	switch {
 	case err != nil && ctx.Err() != nil:
@@ -155,7 +164,7 @@ func (c *core) exchange(ctx context.Context, what call, body []byte) (got *answe
 	}
 }
 
-func (c *core) newRequest(ctx context.Context, what call, body []byte) (*http.Request, error) {
+func (c *core) newRequest(ctx context.Context, transport http.RoundTripper, what call, body []byte) (*http.Request, error) {
 	target := c.baseURL + what.path
 	if len(what.query) > 0 {
 		target += "?" + what.query.Encode()
@@ -176,7 +185,7 @@ func (c *core) newRequest(ctx context.Context, what call, body []byte) (*http.Re
 	if what.idempotencyKey != "" {
 		request.Header.Set("Idempotency-Key", what.idempotencyKey)
 	}
-	if platform, ok := c.roundTripper().(*http.Transport); what.method != http.MethodHead && !(ok && platform.DisableCompression) {
+	if platform, ok := transport.(*http.Transport); what.method != http.MethodHead && !(ok && platform.DisableCompression) {
 		// Asked for here and not by net/http, which would unpack the body itself: then a broken one looks like a lost
 		// connection.
 		request.Header.Set("Accept-Encoding", "gzip")
@@ -184,16 +193,44 @@ func (c *core) newRequest(ctx context.Context, what call, body []byte) (*http.Re
 	return request, nil
 }
 
-// closeIdleConnections makes the next request open a new connection. One that let a time limit pass may be dead without
-// a sign, as after a change of the network; over HTTP/2, net/http would send every later request on it too. This stands
-// before the next request and not right behind the failed one, which the connection still counts for a moment.
-func (c *core) closeIdleConnections() {
-	if transport, ok := c.roundTripper().(interface{ CloseIdleConnections() }); ok {
+// withConnection notes whether the connection of a request is one of HTTP/2, which all requests share.
+func withConnection(ctx context.Context, isShared *atomic.Bool) context.Context {
+	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(got httptrace.GotConnInfo) {
+		connection, ok := got.Conn.(*tls.Conn)
+		isShared.Store(ok && connection.ConnectionState().NegotiatedProtocol == "h2")
+	}})
+}
+
+// closeIdleConnections ends the connections of a transport that nothing uses. One that let a time limit pass may be
+// dead without a sign, as after a change of the network. This stands before the next request and not right behind the
+// failed one, which the connection still counts for a moment.
+func closeIdleConnections(transport http.RoundTripper) {
+	if transport, ok := transport.(interface{ CloseIdleConnections() }); ok {
 		transport.CloseIdleConnections()
 	}
 }
 
+// leave makes the next request open a new connection, in a copy of the transport. Over HTTP/2, net/http would send it
+// on the old one for as long as any other request waits there. That one may be only slow, so what runs on it goes on.
+// Of several requests that fail on one transport, only the first makes a copy.
+func (c *core) leave(transport http.RoundTripper) {
+	now := c.fresh.Load()
+	if platform, ok := transport.(*http.Transport); ok && (now == nil || now == platform) {
+		c.fresh.CompareAndSwap(now, platform.Clone())
+	}
+}
+
+// hasLeft says whether later requests use another transport, so that this one only has connections to end.
+func (c *core) hasLeft(transport http.RoundTripper) bool {
+	platform, ok := transport.(*http.Transport)
+	now := c.fresh.Load()
+	return ok && now != nil && now != platform
+}
+
 func (c *core) roundTripper() http.RoundTripper {
+	if fresh := c.fresh.Load(); fresh != nil {
+		return fresh
+	}
 	if c.transport == nil {
 		return http.DefaultTransport
 	}
@@ -202,8 +239,8 @@ func (c *core) roundTripper() http.RoundTripper {
 
 // roundTrip uses the transport itself, not an http.Client: only that way no setting of a caller's client can follow a
 // redirect, which would carry the key to another address, or add a cookie.
-func (c *core) roundTrip(request *http.Request) (*answer, error) {
-	response, err := c.roundTripper().RoundTrip(request)
+func roundTrip(transport http.RoundTripper, request *http.Request) (*answer, error) {
+	response, err := transport.RoundTrip(request)
 	if err != nil {
 		return nil, err
 	}

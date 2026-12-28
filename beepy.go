@@ -71,7 +71,8 @@ type core struct {
 	given         http.RoundTripper // as the caller gave it; held because its copy, see withoutProxy, goes when it goes
 	hooks         hooks.Hooks
 
-	hasSilentConnection *atomic.Bool // a time limit has passed on it since the last request
+	fresh  *atomic.Pointer[http.Transport]    // in place of transport since a shared connection went silent; see leave
+	silent *atomic.Pointer[http.RoundTripper] // it may hold idle connections that are dead; nil: none
 }
 
 func init() {
@@ -133,8 +134,8 @@ func New(apiKey string, opts ...ClientOption) (*Client, error) {
 		transport:     transport,
 		given:         config.httpClient.Transport,
 		hooks:         hooks.Real(),
-
-		hasSilentConnection: new(atomic.Bool),
+		fresh:         new(atomic.Pointer[http.Transport]),
+		silent:        new(atomic.Pointer[http.RoundTripper]),
 	}
 	return &Client{
 		Key:      &KeyService{c},
