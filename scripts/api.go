@@ -79,6 +79,10 @@ func linesOf(pkg *types.Package) []string {
 		}
 		switch object := object.(type) {
 		case *types.Const:
+			if name == "Version" { // its value changes with every release
+				add("const %s %s", name, text(object.Type()))
+				continue
+			}
 			add("const %s %s = %s", name, text(object.Type()), object.Val().ExactString())
 		case *types.Var:
 			add("var %s %s", name, text(object.Type()))

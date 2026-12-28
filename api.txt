@@ -39,7 +39,7 @@ const ToneInfo Tone = "info"
 const ToneNeutral Tone = "neutral"
 const ToneSuccess Tone = "success"
 const ToneWarning Tone = "warning"
-const Version untyped string = "0.1.0"
+const Version untyped string
 const WaitEndAnswered WaitEnd = "answered"
 const WaitEndCancelled WaitEnd = "cancelled"
 const WaitEndExpired WaitEnd = "expired"
