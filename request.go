@@ -534,7 +534,7 @@ func escaped(text string) rune {
 	if len(text) < 6 || text[:2] != `\u` {
 		return 0
 	}
-	code, err := strconv.ParseUint(text[2:6], 16, 32)
+	code, err := strconv.ParseUint(text[2:6], 16, 16)
 	if err != nil {
 		return 0
 	}
