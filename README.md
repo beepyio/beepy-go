@@ -36,7 +36,7 @@
 go get github.com/beepyio/beepy-go
 ```
 
-You need Go 1.26 or newer and the **Beepy mobile app** on your phone. In a new folder, run `go mod init` with a name for your module first.
+You need Go 1.26 or newer and the **Beepy mobile app** on your phone ([App Store](https://apps.apple.com/app/beepy/id6846029689) · [Google Play](https://play.google.com/store/apps/details?id=io.beepy.app)). In a new folder, run `go mod init` with a name for your module first.
 
 ## API key
 
@@ -103,7 +103,7 @@ When Beepy does not show exactly the `Details` you sent, for example an API that
 
 ## Report a run
 
-Report a job's progress, from start to end. Use the run's ID, as here: a key for several channels cannot use the `RunKey` in its place.
+Report a job's progress, from start to end. Like asks, runs need a paid plan (Pro or higher). Use the run's ID, as here: a key for several channels cannot use the `RunKey` in its place.
 
 ```go
 run, err := client.Runs.Start(ctx, &beepy.RunStart{RunKey: "backup:2026-12-22", Title: "Nightly backup", StepCount: 3})
