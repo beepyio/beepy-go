@@ -72,8 +72,7 @@ type core struct {
 	given         http.RoundTripper // as the caller gave it; held because its copy, see withoutProxy, goes when it goes
 	hooks         hooks.Hooks
 
-	fresh  *atomic.Pointer[http.Transport]    // in place of transport since a shared connection went silent; see leave
-	silent *atomic.Pointer[http.RoundTripper] // it may hold idle connections that are dead; nil: none
+	used *atomic.Pointer[connections] // those of transport; see the method connections
 }
 
 func init() {
@@ -135,9 +134,12 @@ func New(apiKey string, opts ...ClientOption) (*Client, error) {
 		transport:     transport,
 		given:         config.httpClient.Transport,
 		hooks:         hooks.Real(),
-		fresh:         new(atomic.Pointer[http.Transport]),
-		silent:        new(atomic.Pointer[http.RoundTripper]),
+		used:          new(atomic.Pointer[connections]),
 	}
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	c.used.Store(connectionsOf(transport))
 	return &Client{
 		Key:      &KeyService{c},
 		Posts:    &PostsService{c},

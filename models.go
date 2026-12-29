@@ -231,6 +231,9 @@ type IgnoredTag struct {
 }
 
 // Ask is a question sent to a channel, with its answer when there is one.
+//
+// Take an ask only from the SDK: in one that you read yourself with [json.Unmarshal], nothing was checked, so
+// [Ask.ApprovedFor] can say yes where it must say no.
 type Ask struct {
 	ID                 string         `json:"id"`                   // names the ask
 	PostID             string         `json:"post_id"`              // the post that shows it

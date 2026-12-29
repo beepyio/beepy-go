@@ -67,10 +67,17 @@ func showsDetails(shown *AskDetails, sent AskDetailsInput) bool {
 		hiddenParts = *sent.HiddenParts
 	}
 	hasReplaces := isLine(shown.Replaces, sent.Replaces) ||
-		shown.Replaces != nil && sent.Replaces != "" && strings.EqualFold(*shown.Replaces, sent.Replaces)
+		shown.Replaces != nil && isASCII(*shown.Replaces) && isASCII(sent.Replaces) && sent.Replaces != "" &&
+			strings.EqualFold(*shown.Replaces, sent.Replaces)
 	return shown.Runs == sent.Runs && isLine(shown.RunsKind, sent.RunsKind) && isLine(shown.About, sent.About) &&
 		isLine(shown.Where, sent.Where) && isLine(shown.Changes, sent.Changes) && isLine(shown.Checks, sent.Checks) &&
 		shown.Permanent == sent.Permanent && shown.Tied == sent.Tied && shown.HiddenParts == hiddenParts && hasReplaces
+}
+
+// isASCII says whether a text can be an ID. When case is ignored, some other letters become one of an ID, as the sign for
+// Kelvin does.
+func isASCII(text string) bool {
+	return !strings.ContainsFunc(text, func(r rune) bool { return r > unicode.MaxASCII })
 }
 
 // isLine says whether a line of the details is the given one. An empty one means that there is none.

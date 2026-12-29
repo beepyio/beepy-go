@@ -234,3 +234,25 @@ func TestABrokenCharacterInTheAnswerIsNotTheOneThatWasSent(t *testing.T) {
 		t.Errorf("got %+v, %v", good.Details, err)
 	}
 }
+
+// Some other letters become one of an ID when their case is ignored, as the sign for Kelvin (U+212A) does.
+func TestOnlyTheCaseOfAnIDMayDiffer(t *testing.T) {
+	for _, line := range []struct {
+		sent, shown string
+		want        bool
+	}{
+		{"019a-k", "019A-K", true},
+		{"019a-k", "019a-\u212a", false},
+		{"019a-\u212a", "019a-k", false},
+		{"019a-s", "019a-\u017f", false},
+		{"é", "é", true},
+		{"é", "É", false},
+		{"019a-k", "019a-x", false},
+		{"", "019a-k", false},
+	} {
+		shown := &AskDetails{Runs: "x", Replaces: &line.shown}
+		if got := showsDetails(shown, AskDetailsInput{Runs: "x", Replaces: line.sent}); got != line.want {
+			t.Errorf("%+q sent and %+q shown: got %v", line.sent, line.shown, got)
+		}
+	}
+}
