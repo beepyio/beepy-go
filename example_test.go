@@ -68,6 +68,33 @@ func ExampleAsksService_CreateAndWait() {
 	// Output: answered true
 }
 
+func ExampleWaitResult_ApprovedFor() {
+	ctx := context.Background()
+	client, err := beepy.NewFromEnv()
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	options := []beepy.AskOption{{Key: "approve", Label: "Approve", Recommended: true}, {Key: "deny", Label: "Deny"}}
+	command, where := "./deploy.sh --env production", "api-prod · /srv/api"
+
+	result, err := client.Asks.CreateAndWait(ctx, &beepy.AskCreate{
+		Title: "Deploy to production?", Kind: "deploy", ExpiresIn: 600,
+		Questions: []beepy.AskQuestion{{Key: "confirm", Options: options}},
+		Details: beepy.AskDetailsInput{
+			Runs: command, RunsKind: "command", Where: where, Changes: "2 tables", Tied: true, HiddenParts: beepy.Ptr(0),
+		},
+	})
+	if err == nil && result.ApprovedFor(command, where) { /* start exactly this command, once */
+	}
+
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(result.ApprovedFor(command, where), result.ApprovedFor(command+" --force", where))
+	// Output: true false
+}
+
 func ExampleRunsService_Start() {
 	ctx := context.Background()
 	client, err := beepy.NewFromEnv()

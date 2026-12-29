@@ -10,6 +10,7 @@
 // A failed call returns one of these errors, to be told apart with [errors.As]:
 //
 //   - [*APIError]: the API answered with an error. Its Code says which.
+//   - [*DetailsError]: an ask does not show the Details that were sent, and was canceled.
 //   - [*NetworkError]: there was no HTTP answer.
 //   - [*ConfigError]: an option or an argument is wrong; nothing was sent.
 //   - [*WebhookError]: the check of a webhook event failed. Only [NewWebhook] and [Webhook.Verify] return it.
@@ -71,7 +72,7 @@ type core struct {
 	given         http.RoundTripper // as the caller gave it; held because its copy, see withoutProxy, goes when it goes
 	hooks         hooks.Hooks
 
-	hasSilentConnection *atomic.Bool // a time limit has passed on it since the last request
+	used *atomic.Pointer[connections] // those of transport; see the method connections
 }
 
 func init() {
@@ -133,9 +134,12 @@ func New(apiKey string, opts ...ClientOption) (*Client, error) {
 		transport:     transport,
 		given:         config.httpClient.Transport,
 		hooks:         hooks.Real(),
-
-		hasSilentConnection: new(atomic.Bool),
+		used:          new(atomic.Pointer[connections]),
 	}
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	c.used.Store(connectionsOf(transport))
 	return &Client{
 		Key:      &KeyService{c},
 		Posts:    &PostsService{c},

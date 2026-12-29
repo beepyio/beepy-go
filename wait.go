@@ -160,10 +160,36 @@ func (a *Ask) ApprovedWith(question, option string) bool {
 	return len(chosen) == 1 && chosen[0] == option
 }
 
+// ApprovedFor says whether the ask is approved, see [Ask.Approved], and showed exactly what is about to start: the
+// same runs and the same where as in its Details, letter for letter. An empty where means no place.
+//
+// Call it right before you start, with what you start then and not with what the ask holds. Every doubt is false: an ask
+// without Details, one more space, a place that only one side names, an ask that a newer one has replaced. It does not
+// know whether a yes was used before: start once for each yes.
+func (a *Ask) ApprovedFor(runs, where string) bool {
+	return a.ApprovedForWith(runs, where, approvalQuestion, approvalOption)
+}
+
+// ApprovedForWith is [Ask.ApprovedFor] for a question and an option with other keys.
+func (a *Ask) ApprovedForWith(runs, where, question, option string) bool {
+	return a.ApprovedWith(question, option) && a.Changed == nil && a.Details != nil &&
+		runs != "" && runs == a.Details.Runs && isLine(a.Details.Where, where)
+}
+
 // Approved says whether the wait ended with an answer that approves. See [Ask.Approved].
 func (r *WaitResult) Approved() bool { return r.ApprovedWith(approvalQuestion, approvalOption) }
 
 // ApprovedWith is [WaitResult.Approved] for a question and an option with other keys.
 func (r *WaitResult) ApprovedWith(question, option string) bool {
 	return r != nil && r.End == WaitEndAnswered && r.Ask.ApprovedWith(question, option)
+}
+
+// ApprovedFor says whether the wait ended with a yes to exactly what is about to start. See [Ask.ApprovedFor].
+func (r *WaitResult) ApprovedFor(runs, where string) bool {
+	return r.ApprovedForWith(runs, where, approvalQuestion, approvalOption)
+}
+
+// ApprovedForWith is [WaitResult.ApprovedFor] for a question and an option with other keys.
+func (r *WaitResult) ApprovedForWith(runs, where, question, option string) bool {
+	return r != nil && r.End == WaitEndAnswered && r.Ask.ApprovedForWith(runs, where, question, option)
 }

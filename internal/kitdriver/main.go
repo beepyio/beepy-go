@@ -63,6 +63,8 @@ type args struct {
 		Ask json.RawMessage `json:"ask"`
 		End beepy.WaitEnd   `json:"end"`
 	} `json:"result"`
+	Runs     string  `json:"runs"`
+	Where    string  `json:"where"`
 	Question *string `json:"question"`
 	Option   *string `json:"option"`
 
@@ -148,6 +150,7 @@ var ops = map[string]func(context.Context, *beepy.Client, args) (any, error){
 	},
 	"webhook.verify": func(_ context.Context, _ *beepy.Client, a args) (any, error) { return verify(a) },
 	"approved":       func(_ context.Context, _ *beepy.Client, a args) (any, error) { return approved(a), nil },
+	"approved_for":   func(_ context.Context, _ *beepy.Client, a args) (any, error) { return approvedFor(a), nil },
 }
 
 // queryOf gives a query its type, with every value as it is written in the line.
@@ -183,16 +186,31 @@ func verify(a args) (any, error) {
 	return webhook.Verify([]byte(a.Payload), headers)
 }
 
-func approved(a args) bool {
-	var from interface {
-		Approved() bool
-		ApprovedWith(question, option string) bool
-	}
+// answered is what an ask and the result of a wait have in common.
+type answered interface {
+	Approved() bool
+	ApprovedWith(question, option string) bool
+	ApprovedFor(runs, where string) bool
+	ApprovedForWith(runs, where, question, option string) bool
+}
+
+func answeredIn(a args) answered {
 	if a.Result != nil {
-		from = &beepy.WaitResult{Ask: *readAsk(a.Result.Ask), End: a.Result.End}
-	} else {
-		from = readAsk(a.Ask)
+		return &beepy.WaitResult{Ask: *readAsk(a.Result.Ask), End: a.Result.End}
 	}
+	return readAsk(a.Ask)
+}
+
+func approvedFor(a args) bool {
+	from := answeredIn(a)
+	if a.Question == nil && a.Option == nil {
+		return from.ApprovedFor(a.Runs, a.Where)
+	}
+	return from.ApprovedForWith(a.Runs, a.Where, *a.Question, *a.Option)
+}
+
+func approved(a args) bool {
+	from := answeredIn(a)
 	if a.Question == nil && a.Option == nil {
 		return from.Approved()
 	}
@@ -346,6 +364,7 @@ func driverError(err error) object { return object{"type": "driver", "message": 
 // errorObject writes an error, and the names in the Extra of its problem.
 func errorObject(err error) (object, []string) {
 	var api *beepy.APIError
+	var details *beepy.DetailsError
 	var network *beepy.NetworkError
 	var config *beepy.ConfigError
 	var webhook *beepy.WebhookError
@@ -356,6 +375,10 @@ func errorObject(err error) (object, []string) {
 		e["problem"] = written(reflect.ValueOf(api.Problem))
 		e["request_id"], e["retry_after_s"] = api.RequestID, api.RetryAfterS
 		return e, extraKeys(api.Problem)
+	case errors.As(err, &details):
+		e["type"], e["status"], e["code"] = "details", details.Status, details.Code
+		e["request_id"], e["ask"] = details.RequestID, written(reflect.ValueOf(details.Ask))
+		return e, extraKeys(details.Ask)
 	case errors.As(err, &network):
 		e["type"], e["url"], e["reason"] = "network", network.URL, network.Reason
 	case errors.As(err, &config):

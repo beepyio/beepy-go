@@ -46,6 +46,9 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+const exampleDetails = `"details":{"runs":"./deploy.sh --env production","runs_kind":"command","where":"api-prod · /srv/api",
+	"changes":"2 tables","tied":true,"hidden_parts":0}`
+
 // exampleAnswers are the requests the examples may send, each with its answer.
 var exampleAnswers = map[string]struct {
 	body   string // empty: none
@@ -69,6 +72,15 @@ var exampleAnswers = map[string]struct {
 	"GET /v1/asks/a1/wait": {
 		"", 200, `{"id":"a1","status":"answered","answer":{"answers":{"confirm":{"options":["approve"]}}}}`,
 	},
+	"POST /v1/asks with details": {
+		`{"title":"Deploy to production?","kind":"deploy","expires_in":600,"questions":[{"key":"confirm","options":[
+			{"key":"approve","label":"Approve","recommended":true},{"key":"deny","label":"Deny"}]}],` + exampleDetails + `}`,
+		201, `{"id":"a2","title":"Deploy to production?","status":"pending","questions":[{"key":"confirm","options":[
+			{"key":"approve","label":"Approve","recommended":true},{"key":"deny","label":"Deny"}]}],` + exampleDetails + `}`,
+	},
+	"GET /v1/asks/a2/wait": {
+		"", 200, `{"id":"a2","status":"answered","answer":{"answers":{"confirm":{"options":["approve"]}}},` + exampleDetails + `}`,
+	},
 	"POST /v1/runs": {
 		`{"run_key":"backup:2026-12-22","title":"Nightly backup","step_count":3}`,
 		201, `{"id":"r1","status":"running"}`,
@@ -86,6 +98,9 @@ func answerExample(w http.ResponseWriter, r *http.Request) {
 	name := r.Method + " " + r.URL.String()
 	if bytes.Contains(body, []byte(`"text"`)) {
 		name += " with text"
+	}
+	if bytes.Contains(body, []byte(`"details"`)) {
+		name += " with details"
 	}
 	want, ok := exampleAnswers[name]
 	if err != nil || !ok || !isSameJSON(string(body), want.body) || r.Header.Get("Authorization") != "Bearer "+exampleKey {

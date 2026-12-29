@@ -18,7 +18,10 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/beepyio/beepy-go/internal/hooks"
 )
@@ -32,6 +35,7 @@ type call struct {
 	idempotencyKey string        // empty: none
 	timeout        time.Duration // of one try; 0: the client's
 	once           bool          // never tried again
+	isOwn          bool          // of the SDK, inside a call of the caller: with the default tries, and WithOnRetry hears nothing
 	status         int           // the only good one, for a call that returns nothing; 0: any 2xx
 }
 
@@ -101,17 +105,21 @@ func (c *core) send(ctx context.Context, what call) (*answer, int, error) {
 			return nil, 0, configError("the request cannot be written as JSON: " + err.Error())
 		}
 	}
+	maxTries, onRetry := c.maxTries, c.onRetry
+	if what.isOwn {
+		maxTries, onRetry = defaultMaxTries, nil
+	}
 	for try := 1; ; try++ {
 		got, isFinal, err := c.exchange(hooks.WithTry(ctx, try), what, body)
 		if err == nil {
 			return got, try, nil
 		}
 		wait, again := waitBefore(try+1, err)
-		if !again || isFinal || what.once || try >= c.maxTries {
+		if !again || isFinal || what.once || try >= maxTries {
 			return nil, try, err
 		}
-		if c.onRetry != nil {
-			c.onRetry(err, wait, try+1)
+		if onRetry != nil {
+			onRetry(err, wait, try+1)
 		}
 		if err := c.hooks.Sleep(ctx, wait); err != nil {
 			return nil, try, err
@@ -124,17 +132,15 @@ func (c *core) send(ctx context.Context, what call) (*answer, int, error) {
 func (c *core) exchange(ctx context.Context, what call, body []byte) (got *answer, isFinal bool, err error) {
 	limited, cancel := context.WithTimeout(ctx, cmp.Or(what.timeout, c.timeout))
 	defer cancel()
-	request, err := c.newRequest(limited, what, body)
+	used := c.connections()
+	var isShared atomic.Bool
+	request, err := c.newRequest(withConnection(limited, &isShared), used.given, what, body)
 	if err != nil {
 		return nil, true, err
 	}
-	if c.hasSilentConnection.Swap(false) {
-		c.closeIdleConnections()
-	}
-	got, err = c.roundTrip(request)
-	if err != nil && limited.Err() == context.DeadlineExceeded {
-		c.hasSilentConnection.Store(true)
-	}
+	over := used.start()
+	got, err = roundTrip(over.transport, request)
+	used.end(over, err != nil && limited.Err() == context.DeadlineExceeded, isShared.Load())
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return nil, true, ctx.Err()
@@ -155,7 +161,7 @@ func (c *core) exchange(ctx context.Context, what call, body []byte) (got *answe
 	}
 }
 
-func (c *core) newRequest(ctx context.Context, what call, body []byte) (*http.Request, error) {
+func (c *core) newRequest(ctx context.Context, transport http.RoundTripper, what call, body []byte) (*http.Request, error) {
 	target := c.baseURL + what.path
 	if len(what.query) > 0 {
 		target += "?" + what.query.Encode()
@@ -176,7 +182,7 @@ func (c *core) newRequest(ctx context.Context, what call, body []byte) (*http.Re
 	if what.idempotencyKey != "" {
 		request.Header.Set("Idempotency-Key", what.idempotencyKey)
 	}
-	if platform, ok := c.roundTripper().(*http.Transport); what.method != http.MethodHead && !(ok && platform.DisableCompression) {
+	if platform, ok := transport.(*http.Transport); what.method != http.MethodHead && !(ok && platform.DisableCompression) {
 		// Asked for here and not by net/http, which would unpack the body itself: then a broken one looks like a lost
 		// connection.
 		request.Header.Set("Accept-Encoding", "gzip")
@@ -184,26 +190,10 @@ func (c *core) newRequest(ctx context.Context, what call, body []byte) (*http.Re
 	return request, nil
 }
 
-// closeIdleConnections makes the next request open a new connection. One that let a time limit pass may be dead without
-// a sign, as after a change of the network; over HTTP/2, net/http would send every later request on it too. This stands
-// before the next request and not right behind the failed one, which the connection still counts for a moment.
-func (c *core) closeIdleConnections() {
-	if transport, ok := c.roundTripper().(interface{ CloseIdleConnections() }); ok {
-		transport.CloseIdleConnections()
-	}
-}
-
-func (c *core) roundTripper() http.RoundTripper {
-	if c.transport == nil {
-		return http.DefaultTransport
-	}
-	return c.transport
-}
-
 // roundTrip uses the transport itself, not an http.Client: only that way no setting of a caller's client can follow a
 // redirect, which would carry the key to another address, or add a cookie.
-func (c *core) roundTrip(request *http.Request) (*answer, error) {
-	response, err := c.roundTripper().RoundTrip(request)
+func roundTrip(transport http.RoundTripper, request *http.Request) (*answer, error) {
+	response, err := transport.RoundTrip(request)
 	if err != nil {
 		return nil, err
 	}
@@ -410,6 +400,13 @@ func problemIn(body []byte) *Problem {
 	}
 	problem := new(Problem)
 	_ = readObject(body, reflect.ValueOf(problem).Elem())
+	var shown struct {
+		Details *AskDetails `json:"details"`
+		Changed *AskChange  `json:"changed"`
+	}
+	if problem.Ask != nil && readObject(fields["ask"], reflect.ValueOf(&shown).Elem()) != nil {
+		problem.Ask.Details = nil // half read, they could stand for something the ask did not show
+	}
 	return problem
 }
 
@@ -450,6 +447,9 @@ func readValue(data json.RawMessage, into reflect.Value) error {
 	}
 	switch into.Kind() {
 	case reflect.Pointer:
+		if into.Type() == reflect.TypeFor[*AskDetails]() && !isWellFormed(data) {
+			return nil // it stays nil: a broken character would read as U+FFFD and could pass for one that was sent
+		}
 		value := reflect.New(into.Type().Elem())
 		err := readValue(data, value.Elem())
 		if err == nil || !value.Elem().IsZero() {
@@ -502,6 +502,43 @@ func readValue(data json.RawMessage, into reflect.Value) error {
 	default:
 		return json.Unmarshal(data, into.Addr().Interface())
 	}
+}
+
+// isWellFormed says whether every character in JSON is whole: no byte that is no UTF-8, and no half of a pair.
+func isWellFormed(data []byte) bool {
+	if !utf8.Valid(data) {
+		return false
+	}
+	text := string(data)
+	for {
+		at := strings.IndexByte(text, '\\')
+		if at < 0 || len(text) < at+2 {
+			return true
+		}
+		first := escaped(text[at:])
+		switch {
+		case first == 0:
+			text = text[at+2:]
+		case !utf16.IsSurrogate(first):
+			text = text[at+6:]
+		case utf16.DecodeRune(first, escaped(text[at+6:])) == utf8.RuneError:
+			return false
+		default:
+			text = text[at+12:]
+		}
+	}
+}
+
+// escaped reads a character that is written as \uXXXX at the start of a text; 0 when there is none.
+func escaped(text string) rune {
+	if len(text) < 6 || text[:2] != `\u` {
+		return 0
+	}
+	code, err := strconv.ParseUint(text[2:6], 16, 16)
+	if err != nil {
+		return 0
+	}
+	return rune(code)
 }
 
 // readFree reads data whose form only the caller knows. A number stays the text it is, because a float64 would change

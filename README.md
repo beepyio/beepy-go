@@ -75,6 +75,32 @@ Asks need a paid plan (Pro or higher).
 
 `Approved()` is true only for **Approve**. Deny, no answer, an expired or canceled ask: all false. A stand-in's answer and a test key's answer count too: check `AnsweredAs` and `Source` in `result.Ask.Answer` when they must not. An idempotency key of your own belongs to one ask: a used one returns the old ask with its old answer.
 
+### Show exactly what a yes starts
+
+With `Details` the ask shows what will run, letter for letter, and where. `ApprovedFor` is true only for a yes to exactly that:
+
+```go
+options := []beepy.AskOption{{Key: "approve", Label: "Approve", Recommended: true}, {Key: "deny", Label: "Deny"}}
+command, where := "./deploy.sh --env production", "api-prod · /srv/api"
+
+result, err := client.Asks.CreateAndWait(ctx, &beepy.AskCreate{
+	Title: "Deploy to production?", Kind: "deploy", ExpiresIn: 600,
+	Questions: []beepy.AskQuestion{{Key: "confirm", Options: options}},
+	Details: beepy.AskDetailsInput{
+		Runs: command, RunsKind: "command", Where: where, Changes: "2 tables", Tied: true, HiddenParts: beepy.Ptr(0),
+	},
+})
+if err == nil && result.ApprovedFor(command, where) { /* start exactly this command, once */ }
+```
+
+- **Compare with what you are about to start**, right before you start it, not with what the ask holds. When the command has changed since, ask again, with the ID of the old ask in `Details.Replaces`. The old ask then has `Changed`, and `ApprovedFor` is false for it.
+- **Every doubt is a no:** an ask without `Details`, one more space, a `Where` that only one side names. An empty `where` means no place.
+- **`Tied: true` is your promise** that you start only what `Runs` and `Where` show, once. Beepy cannot check it, and the SDK does not know whether a yes was used before.
+- **Hide secrets yourself:** put `…` in the place of each and count them in `HiddenParts`, then compare with that same text. Never hide what a shell acts on. Beepy refuses the keys it recognizes, but no filter finds every secret.
+- `Text` cannot be sent with `Details`: Beepy writes it, for apps that do not show the details yet.
+
+When Beepy does not show exactly the `Details` you sent, for example an API that does not know them yet, `Create` and `CreateAndWait` cancel the ask and return a `*beepy.DetailsError` (code `details_not_shown`). Its `Ask` is the ask after the cancel; if that is still pending, the cancel failed and the ask may be open in Beepy.
+
 ## Report a run
 
 Report a job's progress, from start to end. Like asks, runs need a paid plan (Pro or higher). Use the run's ID, as here: a key for several channels cannot use the `RunKey` in its place.

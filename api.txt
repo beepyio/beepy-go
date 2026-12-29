@@ -59,6 +59,8 @@ func WithUserAgent(product string) ClientOption
 func WithWaitTimeout(limit time.Duration) CallOption
 method (*APIError) Error() string
 method (*Ask) Approved() bool
+method (*Ask) ApprovedFor(runs string, where string) bool
+method (*Ask) ApprovedForWith(runs string, where string, question string, option string) bool
 method (*Ask) ApprovedWith(question string, option string) bool
 method (*AsksService) Cancel(ctx context.Context, askID string) (*Ask, error)
 method (*AsksService) Create(ctx context.Context, ask *AskCreate, opts ...CallOption) (*Ask, error)
@@ -71,6 +73,7 @@ method (*ChannelsService) Get(ctx context.Context, channelID string) (*Channel, 
 method (*ChannelsService) List(ctx context.Context, params *ChannelListParams) (*Page[Channel], error)
 method (*Client) Request(ctx context.Context, method string, path string, request *RawRequest) (*RawResponse, error)
 method (*ConfigError) Error() string
+method (*DetailsError) Error() string
 method (*KeyService) Get(ctx context.Context) (*KeyInfo, error)
 method (*KeyService) Revoke(ctx context.Context) error
 method (*NetworkError) Error() string
@@ -85,6 +88,8 @@ method (*RunsService) Heartbeat(ctx context.Context, run string) error
 method (*RunsService) Start(ctx context.Context, run *RunStart, opts ...CallOption) (*Run, error)
 method (*RunsService) Update(ctx context.Context, run string, update *RunUpdate) error
 method (*WaitResult) Approved() bool
+method (*WaitResult) ApprovedFor(runs string, where string) bool
+method (*WaitResult) ApprovedForWith(runs string, where string, question string, option string) bool
 method (*WaitResult) ApprovedWith(question string, option string) bool
 method (*Webhook) Verify(payload []byte, headers net/http.Header) (*WebhookEvent, error)
 method (*WebhookError) Error() string
@@ -102,9 +107,11 @@ type Ask struct, Answer *AskAnswer
 type Ask struct, CallbackEndpointID *string
 type Ask struct, CancelledAt *string
 type Ask struct, CancelledBy *string
+type Ask struct, Changed *AskChange
 type Ask struct, ChannelID *string
 type Ask struct, ConnectionID *string
 type Ask struct, CreatedAt string
+type Ask struct, Details *AskDetails
 type Ask struct, DryRun *bool
 type Ask struct, Escalation *AskEscalation
 type Ask struct, ExpiresAt string
@@ -129,11 +136,16 @@ type AskAnswer struct, AnsweredAt string
 type AskAnswer struct, AnsweredBy *PersonName
 type AskAnswer struct, Answers map[string]AnswerValue
 type AskAnswer struct, Source *string
+type AskChange struct
+type AskChange struct, AskID string
+type AskChange struct, At string
+type AskChange struct, Now *string
 type AskCreate struct
 type AskCreate struct, Body any
 type AskCreate struct, BodyType BodyType
 type AskCreate struct, CallbackEndpointID string
 type AskCreate struct, ChannelID string
+type AskCreate struct, Details AskDetailsInput
 type AskCreate struct, Event string
 type AskCreate struct, ExpiresIn int
 type AskCreate struct, Kind string
@@ -148,6 +160,28 @@ type AskCreate struct, Text string
 type AskCreate struct, Title string
 type AskCreate struct, Tone Tone
 type AskCreate struct, URL string
+type AskDetails struct
+type AskDetails struct, About *string
+type AskDetails struct, Changes *string
+type AskDetails struct, Checks *string
+type AskDetails struct, HiddenParts int
+type AskDetails struct, Permanent bool
+type AskDetails struct, Replaces *string
+type AskDetails struct, Runs string
+type AskDetails struct, RunsKind *string
+type AskDetails struct, Tied bool
+type AskDetails struct, Where *string
+type AskDetailsInput struct
+type AskDetailsInput struct, About string
+type AskDetailsInput struct, Changes string
+type AskDetailsInput struct, Checks string
+type AskDetailsInput struct, HiddenParts *int
+type AskDetailsInput struct, Permanent bool
+type AskDetailsInput struct, Replaces string
+type AskDetailsInput struct, Runs string
+type AskDetailsInput struct, RunsKind string
+type AskDetailsInput struct, Tied bool
+type AskDetailsInput struct, Where string
 type AskEscalation struct
 type AskEscalation struct, EscalatedAt *string
 type AskEscalation struct, StandInNotifiedAt *string
@@ -206,6 +240,11 @@ type Client struct, Posts *PostsService
 type Client struct, Runs *RunsService
 type ClientOption func(*clientConfig)
 type ConfigError struct
+type DetailsError struct
+type DetailsError struct, Ask Ask
+type DetailsError struct, Code string
+type DetailsError struct, RequestID *string
+type DetailsError struct, Status int
 type FieldError struct
 type FieldError struct, Code string
 type FieldError struct, Field string
@@ -374,13 +413,17 @@ type Problem struct, Code string
 type Problem struct, Detail *string
 type Problem struct, Errors []FieldError
 type Problem struct, Extra map[string]encoding/json.RawMessage
+type Problem struct, LatestVersion *string
 type Problem struct, Limit *int
 type Problem struct, LimitKey *string
+type Problem struct, MinVersion *string
+type Problem struct, Platform *string
 type Problem struct, RequestID string
 type Problem struct, ResetsAt *string
 type Problem struct, RetryAfterS *int
 type Problem struct, Scope *string
 type Problem struct, Status int
+type Problem struct, StoreURL *string
 type Problem struct, Surface *string
 type Problem struct, Title string
 type Problem struct, Type string

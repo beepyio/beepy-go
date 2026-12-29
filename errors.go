@@ -14,6 +14,8 @@ import (
 const (
 	reasonTimeout  = "timeout"
 	reasonRedirect = "redirect"
+
+	codeDetailsNotShown = "details_not_shown"
 )
 
 // APIError says that the API answered with an error.
@@ -33,6 +35,22 @@ type APIError struct {
 
 // Error returns the code.
 func (e *APIError) Error() string { return e.Code }
+
+// DetailsError says that an ask was made but does not show the Details that were sent, as with an API that does not
+// know them yet. A yes to it would be a yes to something else, so the SDK has canceled it. Never act on its answer.
+type DetailsError struct {
+	// Status is the HTTP status of the answer that made the ask.
+	Status int
+	// Code is "details_not_shown".
+	Code string
+	// RequestID names the request that made the ask, for a question to the support.
+	RequestID *string
+	// Ask is the ask after the cancel. When it is still pending, the cancel failed and it may be open in Beepy.
+	Ask Ask
+}
+
+// Error returns the code.
+func (e *DetailsError) Error() string { return e.Code }
 
 // NetworkError says that there was no HTTP answer. The request may still have reached the API.
 type NetworkError struct {

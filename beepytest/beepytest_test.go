@@ -769,3 +769,22 @@ func TestTheSDKDoesNotLoadTheFake(t *testing.T) {
 		}
 	}
 }
+
+func TestAYesIsForTheDetailsThatWereSent(t *testing.T) {
+	fake := beepytest.New(t)
+	fake.Approve()
+	fake.Approve()
+	ask := yesOrNo("Deploy?")
+	ask.Details = beepy.AskDetailsInput{Runs: "./deploy.sh", Where: "api-prod", HiddenParts: beepy.Ptr(1), Replaces: "AN-ID"}
+	result, err := fake.Client.Asks.CreateAndWait(t.Context(), ask)
+	if err != nil || !result.ApprovedFor("./deploy.sh", "api-prod") || result.ApprovedFor("./deploy.sh ", "api-prod") {
+		t.Errorf("got %+v, %v", result, err)
+	}
+	if sent := fake.SentAsks()[0].Details; sent.Runs != "./deploy.sh" || *sent.HiddenParts != 1 {
+		t.Errorf("sent %+v", sent)
+	}
+	result, err = fake.Client.Asks.CreateAndWait(t.Context(), yesOrNo("Deploy?"))
+	if err != nil || !result.Approved() || result.Ask.Details != nil || result.ApprovedFor("./deploy.sh", "") {
+		t.Errorf("without details: got %+v, %v", result, err)
+	}
+}

@@ -78,6 +78,8 @@ type AskCreate struct {
 	Priority  Priority      `json:"priority,omitzero"`   // how loud it is
 	Kind      string        `json:"kind,omitzero"`       // what it is about, such as "deploy"
 	Questions []AskQuestion `json:"questions,omitzero"`  // required, 1 to 4
+	// Details show exactly what a yes starts; see [Ask.ApprovedFor]. Beepy writes the Text of such an ask itself.
+	Details AskDetailsInput `json:"details,omitzero"`
 	// ExpiresIn is in seconds.
 	ExpiresIn          int            `json:"expires_in,omitzero"`
 	Ref                string         `json:"ref,omitzero"`                  // your own ID, returned as it is
@@ -93,6 +95,27 @@ type AskCreate struct {
 	Body     any      `json:"body,omitzero"`
 	BodyType BodyType `json:"body_type,omitzero"` // left out, the API works it out from the body
 	Language string   `json:"language,omitzero"`  // of the code, only with BodyTypeCode
+}
+
+// AskDetailsInput is what a new ask shows of the thing that a yes starts. Runs is required.
+//
+// About, Where, Changes and Checks are one line each. A space at an end, or a character nobody sees, is an error,
+// because the API would take it out.
+type AskDetailsInput struct {
+	// Runs is the command, commit, query or payment, letter for letter. Put … in the place of each secret in it, and
+	// count them in HiddenParts.
+	Runs      string `json:"runs,omitzero"`
+	RunsKind  string `json:"runs_kind,omitzero"` // what Runs is, such as "command"
+	About     string `json:"about,omitzero"`     // a line that explains it
+	Where     string `json:"where,omitzero"`     // the place it runs in
+	Changes   string `json:"changes,omitzero"`   // what it changes
+	Checks    string `json:"checks,omitzero"`    // what was checked before
+	Permanent bool   `json:"permanent,omitzero"` // it cannot be undone
+	// Tied is your promise to start only what Runs and Where show, once. Beepy cannot check it.
+	Tied bool `json:"tied,omitzero"`
+	// HiddenParts is how many secrets stand as … in Runs. It is a pointer because 0 is a value of its own; see [Ptr].
+	HiddenParts *int   `json:"hidden_parts,omitzero"`
+	Replaces    string `json:"replaces,omitzero"` // the ID of the older ask that this one replaces
 }
 
 // TestOutcome says how the API answers an ask of a test key in place of a person.

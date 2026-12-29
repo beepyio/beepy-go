@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -51,9 +52,12 @@ func TestAWaitNeverRunsPastItsLimit(t *testing.T) {
 }
 
 func TestAWaitCallEndsWithTheWait(t *testing.T) {
+	var mu sync.Mutex // the handler of the wait call can still run when the last read comes in
 	var paths []string
 	client := clientOf(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		paths = append(paths, r.URL.Path)
+		mu.Unlock()
 		if strings.HasSuffix(r.URL.Path, "/wait") {
 			<-r.Context().Done()
 			return
@@ -65,7 +69,10 @@ func TestAWaitCallEndsWithTheWait(t *testing.T) {
 	if err != nil || result.End != WaitEndAnswered {
 		t.Fatalf("got %+v, %v, want the answer of the last read", result, err)
 	}
-	if took := time.Since(from); took > 5*time.Second || paths[len(paths)-1] != "/v1/asks/a" {
+	took := time.Since(from)
+	mu.Lock()
+	defer mu.Unlock()
+	if took > 5*time.Second || paths[len(paths)-1] != "/v1/asks/a" {
 		t.Errorf("took %v with %q", took, paths)
 	}
 }
